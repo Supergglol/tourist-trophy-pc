@@ -44,3 +44,9 @@ El descriptor de CORE.TT y el traspaso entre programas aún dependen del ensayo.
 La ruta del ELF recorre los tres constructores y alcanza 0x01019ED0 tras 429 transiciones. Se usa una reserva temporal lineal para cadenas y se reproduce la búsqueda de terminador con límites. El código original limpia 0x1840 bytes de scratchpad desde 0x70002000 y selecciona el valor 3 en 0x700020B0. La prueba comprueba dos escrituras de 8 a 0x12001000. Al faltar reloj de vídeo, las lecturas devuelven cero y el programa agota su bucle de 0x3A980 consultas. No hay renderizado.
 
 La ruta interna permanece en 0x001046F8 tras 350 transiciones. La lectura de CORE.TT todavía depende de la prueba, sin transferencia continua entre las entradas. No se ha alcanzado el menú.
+
+## 0.1.3 · Reloj PAL y registro de canales
+
+La prueba PAL usa un tiempo virtual de 20 ms por campo. Al repetir la espera conocida en 0x01010A94 adelanta el reloj al próximo campo. Leer CSR no consume tiempo ni borra VSINT. El programa reconoce el evento mediante escritura. El modelo no mide ciclos del EE ni sincroniza con un monitor. Se comprueban la frontera de campo, paridad, máscara, reconocimiento y acumulación durante 60 segundos virtuales.
+
+El ELF alcanza 0x010140F0 tras 511 transiciones, con dimensiones de 640 por 448 en scratchpad. Se comprueban las escrituras iniciales y el registro de tres canales. No se implementan todavía las transferencias DMA ni los microprogramas VU. CORE continúa como prueba separada hasta 0x001046F8. No hay imagen ni menú.

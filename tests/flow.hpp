@@ -19,6 +19,7 @@ struct Session {
     unsigned copies=0,flushes=0;
     unsigned dates=0;
     uint32_t osd=0;
+    uint32_t dmaHandlers[3]{};
     unsigned installed=0;
     unsigned semas=0,steps=0;
     bool advance(Machine& s){
@@ -40,7 +41,7 @@ struct Session {
             heapStart=r[4]; heapEnd=0x1ff8000;
             break;
         case 0x4fdf64: case 0x1020da4:
-            require(r[3]==64 && semas<4);
+            require(r[3]==64 && semas<7);
             require(s.read(r[4]+4,4)==(semas==2?255:1) && s.read(r[4]+8,4)==(semas==2?0:1));
             r[2]=++semas;
             break;
@@ -149,6 +150,17 @@ struct Session {
             // No adjustment for the default OSD fallback (UTC+9, no DST).
             require(osd==0 && dates==1);
             s.pc=r[31];return true;
+        case 0x1020ab4:
+            require(r[3]==18 && r[4]<3 && r[5] && !r[6]);
+            dmaHandlers[r[4]]=r[5];r[2]=r[4]+1;break;
+        case 0x1020b04:
+            require(r[3]==22 && r[4]<3 && dmaHandlers[r[4]]);
+            s.dmaStat|=1u<<(16+r[4]);r[2]=1;break;
+        case 0x10210e4:
+            require(r[3]==113);r[2]=s.video.mask;s.video.mask=r[4];break;
+        case 0x10209a4:
+            require(r[3]==2 && r[4]==1 && r[5]==3 && r[6]==1);
+            s.video.configured=true;s.video.interlaced=true;break;
         case 0x1001000:
             require(r[5]==5370984 && !s.read(r[4],4));
             s.store(r[4],4,output);
@@ -228,7 +240,7 @@ void testFlow(bool stream=false){
     boot.pc=0x1000008;
     Session startup;
     startup.run(boot);
-    require(boot.pc==0x1019ed0 && boot.csrWrites==2 && boot.csrReads==0x3a980 && boot.read(0x700020b0,8)==3 && boot.read(0x70002110,4)==4 && !startup.held && boot.read(0x104e368,4)==0x104e1d0 && startup.dates==2 && !boot.read(0x102f738,8) && startup.enabled && boot.mode==0x382 && boot.compare==65535 && startup.installed==18 && startup.semas==4);
+    require(boot.pc==0x10140f0 && boot.dmaStat==0x70000 && boot.dmaCtrl==1 && boot.gifMode==4 && boot.vuReset==0x202 && boot.read(0x700020e4,2)==640 && boot.read(0x700020e6,2)==448 && boot.video.configured && boot.video.fields==1 && boot.csrReads==4 && boot.read(0x700020b0,8)==3 && boot.read(0x70002110,4)==4 && !startup.held && boot.read(0x104e368,4)==0x104e1d0 && startup.dates==2 && !boot.read(0x102f738,8) && startup.enabled && boot.mode==0x382 && boot.compare==65535 && startup.installed==18 && startup.semas==7);
     startup.checkWorker(boot);
     // Independent ROM version probe, entered explicitly after the startup test.
     boot.pc=0x101a070;

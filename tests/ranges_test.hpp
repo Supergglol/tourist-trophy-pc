@@ -1,4 +1,5 @@
 #include <vector>
+#include "../src/video.hpp"
 #include <atomic>
 #include <bit>
 uint64_t leadingSignBits(uint64_t x){
@@ -15,15 +16,20 @@ struct Machine : State {
     std::vector<uint8_t> ram = std::vector<uint8_t>(0x2000000,0xa5);
     unsigned timerReads=0,status=0x10001,errorPC=0;
     uint32_t count=0,mode=0,compare=0;
+    PalVideo video;
+    uint32_t vuReset=0,gifMode=0,dmaCtrl=0,dmaStat=0,dmaPriority=0;
+    uint32_t channel[3][9]{},vifError[2]{};
     unsigned csrWrites=0,csrReads=0;
     uint8_t scratch[0x4000]{};
     uint64_t read(uint32_t a,unsigned n){
         if(a>=0x80075000 && a<0x80075330 && n==4)a-=0x80000000;
         if(a>=0x80076000 && a<0x80076740 && n==4)a-=0x80000000;
         if(a==0x12001000 && n==8){
-            // No display clock yet. Let the original bounded poll time out.
-            require(csrWrites==1);++csrReads;return 0;
+
+            ++csrReads;return video.csr();
         }
+        if(a==0x1000e010 && n==4)return dmaStat;
+        if(a==0x1000e020 && n==4)return dmaPriority;
         if(a==0x10001010 && n==4)return mode;
         if(a==0x10001810 && n==4){++timerReads;return 0;} // Test: timer 3 inactive
         if(a>=0x70000000 && a<0x70004000){
@@ -46,7 +52,21 @@ struct Machine : State {
     }
     void store(uint32_t a,unsigned n,uint64_t v){
         if(a==0x12001000 && n==8){
-            require(v==8 && csrWrites<2);++csrWrites;return;
+            ++csrWrites;video.write(v);return;
+        }
+        if(a==0x12001010 && n==8){video.mask=v;return;}
+        if(n==4 && a>=0x10008000 && a<=0x1000a080 && (a&4095)<=128 && !(a&15)){
+            require(!(v&0x100)); // Initialization only, never accept a DMA start.
+            channel[(a-0x10008000)>>12][(a&4095)>>4]=v;return;
+        }
+        if(n==4)switch(a){
+            case 0x10003810:case 0x10003c10: require(v==1);vifError[(a>>10)&1]=0;return;
+            case 0x10003820:case 0x10003c20: vifError[(a>>10)&1]=v;return;
+            case 0x10003000:require(v==1);gifMode=0;return;
+            case 0x10003010:gifMode=v;return;
+            case 0x1000e000:dmaCtrl=v;return;
+            case 0x1000e010:dmaStat=(dmaStat&~(v&65535))^(v&0xffff0000);return;
+            case 0x1000e020:dmaPriority=v;return;
         }
         if(a==0xb0001000 && n==4){count=v&65535;return;}
         if(a==0xb0001010 && n==4){mode=v&0x3ff;return;}

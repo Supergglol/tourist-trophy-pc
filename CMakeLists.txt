@@ -27,3 +27,5 @@ add_test(NAME core_entry COMMAND "${PWSH}" -NoProfile -File "${INSPECT}" -Build 
 add_executable(TTLauncher src/launcher.cpp)
 target_link_libraries(TTLauncher PRIVATE comdlg32)
 set_property(TARGET TTLauncher PROPERTY MSVC_RUNTIME_LIBRARY MultiThreaded)
+add_executable(video_test tests/video.cpp)
+add_test(NAME pal_video COMMAND video_test)

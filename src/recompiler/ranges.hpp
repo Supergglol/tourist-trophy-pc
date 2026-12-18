@@ -7,6 +7,17 @@ void emitRange(ostream& o, Read read, unsigned start, unsigned end) {
         string x=reg(a), y=reg(b), z=reg(d), u=to_string(k);
         string addr="uint32_t("+x+")+("+to_string(int16_t(k))+")";
         if(!w) return;
+        if(w==0x4844e000){o<<"s.lo[4]=s.vuReset;\n";return;}
+        if(w==0x48c4e000){o<<"s.vuReset=s.lo[4];\n";return;}
+        if(w==0x1cd){o<<"throw std::runtime_error(\"EE break\");\n";return;}
+        if(!op && (w&63)==26){
+            o<<"{int64_t a=int32_t("<<x<<"),b=int32_t("<<y<<");require(b!=0);s.special[0]=sx(a%b);s.special[1]=sx(a/b);}\n";return;
+        }
+        if(!op && (w&63)==24){
+            o<<"{uint64_t prod=int64_t(int32_t("<<x<<"))*int32_t("<<y<<");s.special[0]=sx(prod>>32);s.special[1]=sx(prod);";
+            if(d)o<<z<<"=s.special[1];";
+            o<<"}\n";return;
+        }
         if(op==26 || op==27 || op==44 || op==45){
             o<<"s.merge("<<addr<<","<<y<<","<<op<<");\n";return;
         }
@@ -33,6 +44,8 @@ void emitRange(ostream& o, Read read, unsigned start, unsigned end) {
         case 32:o<<y<<"=int8_t(s.read("<<addr<<",1))";break;
         case 41:o<<"s.store("<<addr<<",2,"<<y<<")";break;
         case 25:o<<y<<"="<<x<<"+uint64_t(int64_t("<<int16_t(k)<<"))";break;
+        case 33:o<<y<<"=int16_t(s.read("<<addr<<",2))";break;
+        case 37:o<<y<<"=s.read("<<addr<<",2)";break;
         case 55: o<<y<<"=s.read("<<addr<<",8)";break;
         case 15: o<<y<<"=sx("<<(w<<16)<<"u)"; break;
         case 9: o<<y<<"=sx("<<addr<<")"; break;
@@ -66,6 +79,8 @@ void emitRange(ostream& o, Read read, unsigned start, unsigned end) {
             case 36:o<<x<<"&"<<y;break;
             case 37:o<<x<<"|"<<y;break;
             case 47:o<<x<<"-"<<y;break;
+            case 58:o<<y<<">>"<<(w>>6&31);break;
+            case 18:o<<"s.special[1]";break;
             case 45:o<<x<<"+"<<y;break;
             case 56: case 60:check(!a);o<<y<<"<<"<<((w>>6&31)+(w&4?32:0));break;
             default:check(false);
@@ -112,6 +127,7 @@ void emitRange(ostream& o, Read read, unsigned start, unsigned end) {
                 o<<"s.pc="<<(op?to_string(dest):"target")<<";return;\n";
             } else {
 
+                if(pc==0x1010a94 && dest==0x1010a78)o<<"if(take)s.video.idleUntilField();\n";
                 if(op!=2)o<<"if(take) ";
                 if(dest<start || dest>end)o<<"{s.pc="<<dest<<";return;}\n";
                 else o<<"goto L"<<dest<<";\n";
