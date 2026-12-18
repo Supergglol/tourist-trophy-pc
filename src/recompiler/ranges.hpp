@@ -7,6 +7,10 @@ void emitRange(ostream& o, Read read, unsigned start, unsigned end) {
         string x=reg(a), y=reg(b), z=reg(d), u=to_string(k);
         string addr="uint32_t("+x+")+("+to_string(int16_t(k))+")";
         if(!w) return;
+        if(op==26 || op==27 || op==44 || op==45){
+            o<<"s.merge("<<addr<<","<<y<<","<<op<<");\n";return;
+        }
+        if(w==0x70a02804){o<<"s.lo[5]=leadingSignBits(s.lo[5]);\n";return;}
         // Only the zero-source initialization forms used by both PAL entries.
         if((w&~0xf800u)==0x70000428 && d){
             o<<"s.hi["<<d<<"]=s.lo["<<d<<"]=0;\n";return;
@@ -26,6 +30,8 @@ void emitRange(ostream& o, Read read, unsigned start, unsigned end) {
         if(w==0x44c0f800){o<<"s.control=0;\n";return;}
         check(b || op==0 || op==40 || op==31 || op==43 || op==63);
         switch(op){
+        case 32:o<<y<<"=int8_t(s.read("<<addr<<",1))";break;
+        case 41:o<<"s.store("<<addr<<",2,"<<y<<")";break;
         case 55: o<<y<<"=s.read("<<addr<<",8)";break;
         case 15: o<<y<<"=sx("<<(w<<16)<<"u)"; break;
         case 9: o<<y<<"=sx("<<addr<<")"; break;
@@ -46,6 +52,7 @@ void emitRange(ostream& o, Read read, unsigned start, unsigned end) {
             o<<z<<"=";
             switch(w&63){
             case 0:o<<"sx(uint32_t("<<y<<")<<"<<(w>>6&31)<<")";break;
+            case 3:o<<"sx(int32_t("<<y<<")>>"<<(w>>6&31)<<")";break;
             case 2:o<<"sx(uint32_t("<<y<<")>>"<<(w>>6&31)<<")";break;
             case 6:o<<"sx(uint32_t("<<y<<")>>("<<x<<"&31))";break;
             case 39:o<<"~("<<x<<"|"<<y<<")";break;
@@ -76,12 +83,14 @@ void emitRange(ostream& o, Read read, unsigned start, unsigned end) {
         else if(w==12){
             check(pc==end);
             o<<"s.pc="<<pc<<";return;\n";
-        } else if(op==2 || op==3 || op==4 || op==5 || op==20 || op==21 || op==1 || w==0x03e00008){
+        } else if(op==2 || op==3 || op==4 || op==5 || op==20 || op==21 || op==7 || op==1 || w==0x03e00008){
             check(pc+4<=end);
             unsigned dest=(w&0x3ffffff)<<2;
-            if(op==4 || op==5 || op==20 || op==21 || op==1){
+            if(op==4 || op==5 || op==20 || op==21 || op==7 || op==1){
                 dest=pc+4+4*int16_t(w);
-                if(op==1){
+                if(op==7){
+                    check(!(w>>16&31));o<<"bool take=int64_t("<<reg(w>>21&31)<<")>0;\n";
+                } else if(op==1){
                     check((w>>16&31)<=1 || (w>>16&31)==3);
                     o<<"bool take=int64_t("<<reg(w>>21&31)<<")"<<((w>>16&31)?">=0":"<0")<<";\n";
                 } else if((w>>21&31)==(w>>16&31)) o<<"bool take="<<(op==4 || op==20)<<";\n";

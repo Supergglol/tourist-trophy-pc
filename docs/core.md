@@ -24,3 +24,11 @@ La prueba entra con un descriptor de archivo en 0x01004338. Las llamadas origina
 Ambos programas registran servicios en una tabla experimental de RAM. Se traduce el manejador copiado en 0x80076000 y se comprueba su correspondencia con los datos del ELF. Se supone inactivo el temporizador 3. Se comprueba que el programa configura el temporizador 2 con modo 0x382 y comparación 65535 y registra la línea 11. Referencia de registros en [Memory Map](https://www.psdevwiki.com/ps2/Memory_Map). El modelo no genera ticks ni entrega interrupciones asíncronas.
 
 Tras 153 transiciones cada entrada alcanzó la inicialización de servicios en 0x01021B78 y 0x004FED38. Este punto es posterior a los dos registros SetSyscall del primer ensayo. La prueba no conecta todavía el inicio del ELF con la creación del descriptor de archivo. El modo de prueba reserva direcciones fijas y presupone los tamaños observados en la ISO PAL.
+
+## Hilos, memoria y fecha
+
+Ambas entradas completan 327 transiciones antes de parar en 0x0100E1D0 y 0x00483A48. Se verifican 18 registros de servicios, tres semáforos, dos manejadores copiados, límites del heap y conversión BCD del año 2001. El hilo auxiliar se ejecuta en una prueba cooperativa hasta WaitSema. No se simulan cambios de contexto asíncronos. La configuración OSD de prueba comienza en cero y admite lectura y escritura temporal.
+
+Una prueba independiente entra en 0x0101A070, comprueba la solicitud de rom0:ROMVER y devuelve error de apertura. La rutina regresa con la pila restaurada y el primer byte del búfer a cero. No se ha comprobado el efecto posterior de ese error.
+
+El flujo principal está pendiente de la conversión de calendario a tiempo, la inicialización de la E/S y el acceso original al disco. El descriptor usado para ejecutar el cargador sigue procediendo del banco de pruebas. Ninguno de estos ensayos prueba el arranque completo.

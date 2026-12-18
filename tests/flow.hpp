@@ -9,9 +9,12 @@ struct Session {
     static constexpr uint32_t table=0x80010000;
     static constexpr unsigned temp=0x500000,output=0x800000;
     uint32_t compressed=0,bytes=0;
+    uint32_t threadEntry=0,stack=0,gp=0,arg=0;
+    bool started=false,waiting=false;
     uint32_t handler=0;
     bool enabled=false;
     unsigned copies=0,flushes=0;
+    uint32_t osd=0;
     unsigned installed=0;
     unsigned semas=0,steps=0;
     bool advance(Machine& s){
@@ -33,19 +36,55 @@ struct Session {
             heapStart=r[4]; heapEnd=0x1ff8000;
             break;
         case 0x4fdf64: case 0x1020da4:
-            require(r[3]==64 && s.read(r[4]+4,4)==1 && s.read(r[4]+8,4)==1);
+            require(r[3]==64 && semas<3);
+            require(s.read(r[4]+4,4)==(semas==2?255:1) && s.read(r[4]+8,4)==(semas==2?0:1));
             r[2]=++semas;
             break;
+        case 0x4fe014: case 0x1020e54:
+            require(r[3]==75);s.store(r[4],4,osd);break;
+        case 0x4fe004: case 0x1020e44:
+            require(r[3]==74);osd=s.read(r[4],4);break;
+        case 0x4fdd64: case 0x1020ba4:
+            require(r[3]==32 && !threadEntry && s.read(r[4]+12,4)==1024);
+            threadEntry=s.read(r[4]+4,4);
+            stack=s.read(r[4]+8,4);
+            gp=s.read(r[4]+16,4);
+            require(gp==r[28] && stack%16==0 && stack+1024<=s.ram.size());
+            r[2]=2;break;
+        case 0x4fde64: case 0x1020ca4:
+            require(r[3]==48 && r[4]==2 && !started);
+            s.store(r[5],4,16);
+            s.store(r[5]+8,4,stack);
+            s.store(r[5]+12,4,1024);
+            r[2]=2;break;
+        case 0x4fdd84: case 0x1020bc4:
+            require(r[3]==34 && r[4]==2 && !started && threadEntry);
+            arg=r[5];started=true;r[2]=0;break;
+        case 0x4fde54: case 0x1020c94:
+            require(r[3]==47);r[2]=1;break;
+        case 0x4fddf4: case 0x1020c34:
+            require(r[3]==41 && r[4]==1 && r[5]==1);r[2]=0;break;
+        case 0x4fdfa4: case 0x1020de4:
+            require(r[3]==68 && r[4]==3 && started && semas==3);
+            waiting=true;return false;
         case 0x4fdc54: case 0x1020a94:
             require(r[3]==16 && r[4]==11 && r[5] && !r[6] && !handler);
             handler=r[5];r[2]=1;break;
         case 0x4fdca4: case 0x1020ae4:
             require(r[3]==20 && handler && r[4]==11 && !enabled);
             enabled=true;r[2]=1;break;
+        case 0x509bcc: case 0x102c3f4:
+            require(r[3]==91 && s.read((table&0x1fffffff)+4*91,4)==0x80075000);
+            require(!std::memcmp(&s.ram[0x75000],&s.ram[0x1037e00],0x38));
+            s.pc=0x80075000;return true;
+        case 0x509b84: case 0x102c3ac:
+            require(r[3]==90 && r[4]==sx(0x80075000) && r[6]==0x330);
+            ++copies;s.pc=s.read((table&0x1fffffff)+4*90,4);return true;
         case 0x5077a4: case 0x102a5e4:
             require(r[3]==91 && s.read((table&0x1fffffff)+4*91,4)==0x80076000);
             require(!std::memcmp(&s.ram[0x76000],&s.ram[0x1037630],0x68));
             s.pc=0x80076000;return true;
+        case 0x509bdc: case 0x102c404:
         case 0x50774c: case 0x102a58c:
             require(r[3]==116 && r[4]<=300);
             s.store((table&0x1fffffff)+4*r[4],4,r[5]);
@@ -57,7 +96,7 @@ struct Session {
             s.pc=s.read((table&0x1fffffff)+4*90,4);
             return true;
         case 0x4fe1e4: case 0x1021024:
-            require(r[3]==100 && r[4]==flushes*2 && flushes<2);
+            require(r[3]==100 && r[4]==(flushes%2)*2 && flushes<5);
             std::atomic_thread_fence(std::memory_order_seq_cst);
             ++flushes;break;
         case 0x5072c4: case 0x102a104: {
@@ -116,6 +155,16 @@ struct Session {
         s.pc+=4;
         return true;
     }
+    // Cooperative test: run the newly started worker to its first blocking wait.
+    void checkWorker(Machine& s){
+        require(started && !waiting);
+        State parent=s;
+        static_cast<State&>(s)=State{};
+        s.pc=threadEntry;s.lo[4]=arg;s.lo[28]=gp;s.lo[29]=stack+1024-0x2a0;
+        run(s);
+        require(waiting);
+        static_cast<State&>(s)=parent;
+    }
     void run(Machine& s){
         while(advance(s)){}
         std::cerr<<"stopped at "<<std::hex<<s.pc<<std::dec<<" after "<<steps-1<<" transitions\n";
@@ -139,8 +188,21 @@ void testFlow(bool stream=false){
     boot.pc=0x1000008;
     Session startup;
     startup.run(boot);
-    require(boot.pc==0x1021b78 && startup.enabled && boot.mode==0x382 && boot.compare==65535 && startup.installed==10 && startup.semas==2);
-    require(boot.timerReads==1 && startup.flushes==2 && startup.copies==2);
+    require(boot.pc==0x100e1d0 && boot.read(boot.lo[4],2)==2001 && startup.enabled && boot.mode==0x382 && boot.compare==65535 && startup.installed==18 && startup.semas==3);
+    startup.checkWorker(boot);
+    // Independent ROM version probe, entered explicitly after the startup test.
+    boot.pc=0x101a070;
+    boot.lo[31]=0;
+    auto savedStack=boot.lo[29];
+    startup.run(boot);
+    require(boot.pc==0x1025ef0 && boot.lo[5]==1);
+    require(!std::memcmp(&boot.ram.at(boot.lo[4]),"rom0:ROMVER",12));
+    boot.lo[2]=UINT64_MAX; // File unavailable
+    boot.pc=boot.lo[31];
+    startup.run(boot);
+    require(!boot.pc && boot.lo[29]==savedStack && boot.lo[2]==0x10369a8 && !boot.read(boot.lo[2],1));
+    require(boot.read(0x1049c80,4)==0x10563f0 && boot.read(0x1049c84,4)==startup.heapEnd);
+    require(boot.timerReads==1 && startup.flushes==5 && startup.copies==3);
     require(!std::memcmp(&boot.ram[0x76000],&boot.ram[0x1037630],0x740));
     require(boot.read(0x1036e48,4)==Session::table);
     require(boot.read(0x1036e60,4)==1 && boot.read(0x1036e64,4)==2);
@@ -216,8 +278,10 @@ void testFlow(bool stream=false){
     core.pc=entry;
     Session game;
     game.run(core);
-    require(core.pc==0x4fed38 && game.enabled && core.mode==0x382 && core.compare==65535 && game.installed==10 && game.semas==2);
-    require(core.timerReads==1 && game.flushes==2 && game.copies==2);
+    require(core.pc==0x483a48 && core.read(core.lo[4],2)==2001 && game.enabled && core.mode==0x382 && core.compare==65535 && game.installed==18 && game.semas==3);
+    game.checkWorker(core);
+    require(core.read(0x779cc0,4)==0x7aa800 && core.read(0x779cc4,4)==game.heapEnd);
+    require(core.timerReads==1 && game.flushes==5 && game.copies==3);
     require(!std::memcmp(&core.ram[0x76000],&core.ram[0x5a72d8],0x740));
     require(core.read(0x5a6af0,4)==Session::table);
     require(core.read(0x5a6b08,4)==1 && core.read(0x5a6b0c,4)==2);

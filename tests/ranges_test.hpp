@@ -1,5 +1,10 @@
 #include <vector>
 #include <atomic>
+#include <bit>
+uint64_t leadingSignBits(uint64_t x){
+    auto lane=[](uint32_t y){return std::countl_zero(y>>31?~y:y)-1;};
+    return uint64_t(lane(x)) | (uint64_t(lane(x>>32))<<32);
+}
 #include <fstream>
 #include <cstring>
 #include <algorithm>
@@ -8,9 +13,10 @@ struct Machine : State {
     uint32_t fp[32]{},sa{},acc{},control{};
     uint64_t special[4]{};
     std::vector<uint8_t> ram = std::vector<uint8_t>(0x2000000,0xa5);
-    unsigned timerReads=0,status=0x10000,errorPC=0;
+    unsigned timerReads=0,status=0x10001,errorPC=0;
     uint32_t count=0,mode=0,compare=0;
     uint64_t read(uint32_t a,unsigned n){
+        if(a>=0x80075000 && a<0x80075330 && n==4)a-=0x80000000;
         if(a>=0x80076000 && a<0x80076740 && n==4)a-=0x80000000;
         if(a==0x10001010 && n==4)return mode;
         if(a==0x10001810 && n==4){++timerReads;return 0;} // Test: timer 3 inactive
@@ -19,10 +25,20 @@ struct Machine : State {
         std::memcpy(&v,&ram[a],n);
         return v;
     }
+    void merge(uint32_t a,uint64_t& r,unsigned op){
+        bool left=op==26 || op==44;
+        unsigned n=left?(a&7)+1:8-(a&7);
+        auto* bytes=reinterpret_cast<unsigned char*>(&r)+(left?8-n:0);
+        auto start=left?a&~7u:a;
+        require(start<=ram.size()-n);
+        if(op<44)std::memcpy(bytes,&ram[start],n);
+        else std::memcpy(&ram[start],bytes,n);
+    }
     void store(uint32_t a,unsigned n,uint64_t v){
         if(a==0xb0001000 && n==4){count=v&65535;return;}
         if(a==0xb0001010 && n==4){mode=v&0x3ff;return;}
         if(a==0xb0001020 && n==4){compare=v&65535;return;}
+        if(a>=0x80075000 && a<0x80075330 && n==4)a-=0x80000000;
         if(a>=0x80076000 && a<0x80076740 && n==4)a-=0x80000000;
         require(a%n==0 && a<=ram.size()-n);
         if(n==16) std::memset(&ram[a],0,16);

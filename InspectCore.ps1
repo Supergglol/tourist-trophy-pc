@@ -59,7 +59,7 @@ try {
     $worker=[Diagnostics.Process]::Start($child)
     try {
         $pipe=$worker.StandardInput.BaseStream
-        $pipe.Write($buf,($first+8),0x410000)
+        $pipe.Write($buf,($first+8),0x47c5b0)
         $worker.StandardInput.Close()
         $worker.WaitForExit()
         if($worker.ExitCode){throw 'CORE worker failed'}
