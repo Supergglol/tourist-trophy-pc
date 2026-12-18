@@ -15,4 +15,12 @@ add_executable(probe tests/probe.cpp blocks.inc)
 target_include_directories(probe PRIVATE "${CMAKE_BINARY_DIR}")
 enable_testing()
 add_test(NAME pal_blocks COMMAND probe)
-
+find_program(PWSH pwsh REQUIRED)
+set(INSPECT "${CMAKE_SOURCE_DIR}/InspectCore.ps1")
+add_custom_command(OUTPUT core.inc
+ COMMAND "${PWSH}" -NoProfile -File "${INSPECT}" -Build "${CMAKE_BINARY_DIR}" -Generate
+ DEPENDS probe lift blocks.inc "${INSPECT}" VERBATIM)
+add_executable(coretest tests/probe.cpp core.inc)
+target_compile_definitions(coretest PRIVATE CORE_PASS)
+target_include_directories(coretest PRIVATE "${CMAKE_BINARY_DIR}")
+add_test(NAME core_entry COMMAND "${PWSH}" -NoProfile -File "${INSPECT}" -Build "${CMAKE_BINARY_DIR}")

@@ -7,10 +7,24 @@ void emitRange(ostream& o, Read read, unsigned start, unsigned end) {
         string x=reg(a), y=reg(b), z=reg(d), u=to_string(k);
         string addr="uint32_t("+x+")+("+to_string(int16_t(k))+")";
         if(!w) return;
+        // Only the zero-source initialization forms used by both PAL entries.
+        if((w&~0xf800u)==0x70000428 && d){
+            o<<"s.hi["<<d<<"]=s.lo["<<d<<"]=0;\n";return;
+        }
+        if((w&~0xf800u)==0x44800000){o<<"s.fp["<<d<<"]=0;\n";return;}
+        if(w==0x11 || w==0x13 || w==0x70000011 || w==0x70000013){
+            o<<"s.special["<<((w>>28?2:0)+(w==0x13||w==0x70000013))<<"]=0;\n";return;
+        }
+        if(w==0x04190000){o<<"s.sa=0;\n";return;}
+        if(w==0x46010018){o<<"require(!s.fp[0] && !s.fp[1]);s.acc=0;\n";return;}
+        if(w==0x40f){o<<"std::atomic_thread_fence(std::memory_order_seq_cst);\n";return;}
+        if(w==0x44c0f800){o<<"s.control=0;\n";return;}
         check(b || op==0 || op==40 || op==31 || op==43 || op==63);
         switch(op){
+        case 55: o<<y<<"=s.read("<<addr<<",8)";break;
         case 15: o<<y<<"=sx("<<(w<<16)<<"u)"; break;
         case 9: o<<y<<"=sx("<<addr<<")"; break;
+        case 10:o<<y<<"=(int64_t("<<x<<")<"<<int16_t(k)<<")";break;
         case 11: o<<y<<"=("<<x<<"<uint64_t(int64_t("<<int16_t(k)<<")))";break;
         case 12: o<<y<<"="<<x<<"&"<<u;break;
         case 13: o<<y<<"="<<x<<"|"<<u;break;
@@ -22,8 +36,18 @@ void emitRange(ostream& o, Read read, unsigned start, unsigned end) {
             o<<"s.store("<<addr<<","<<(op==40?1:op==43?4:8)<<","<<y<<")";break;
         case 0:
             check(d!=0);
+            if((w&63)==11) o<<"if("<<y<<") ";
+            if((w&63)==10) o<<"if(!"<<y<<") ";
             o<<z<<"=";
             switch(w&63){
+            case 0:o<<"sx(uint32_t("<<y<<")<<"<<(w>>6&31)<<")";break;
+            case 2:o<<"sx(uint32_t("<<y<<")>>"<<(w>>6&31)<<")";break;
+            case 6:o<<"sx(uint32_t("<<y<<")>>("<<x<<"&31))";break;
+            case 39:o<<"~("<<x<<"|"<<y<<")";break;
+            case 11:case 10:o<<x;break;
+            case 38:o<<x<<"^"<<y;break;
+            case 43:o<<"("<<x<<"<"<<y<<")";break;
+            case 63:o<<"uint64_t(int64_t("<<y<<")>>"<<(32+(w>>6&31))<<")";break;
             case 33:o<<"sx(uint32_t("<<x<<"+"<<y<<"))";break;
             case 36:o<<x<<"&"<<y;break;
             case 37:o<<x<<"|"<<y;break;
@@ -39,26 +63,32 @@ void emitRange(ostream& o, Read read, unsigned start, unsigned end) {
     for(unsigned pc=start;pc<=end;pc+=4){
         unsigned w=read(pc), op=w>>26;
         o<<"L"<<pc<<": {\n";
-        if(w==12){
+        if(w==0x04190000)emit(w);
+        else if(w==12){
             check(pc==end);
             o<<"s.pc="<<pc<<";return;\n";
-        } else if(op==2 || op==3 || op==4 || op==5 || w==0x03e00008){
+        } else if(op==2 || op==3 || op==4 || op==5 || op==20 || op==1 || w==0x03e00008){
             check(pc+4<=end);
             unsigned dest=(w&0x3ffffff)<<2;
-            if(op==4 || op==5){
+            if(op==4 || op==5 || op==20 || op==1){
                 dest=pc+4+4*int16_t(w);
-                o<<"bool take="<<reg(w>>21&31)<<(op==4?"==":"!=")<<reg(w>>16&31)<<";\n";
+                if(op==1){
+                    check((w>>16&31)==1);
+                    o<<"bool take=int64_t("<<reg(w>>21&31)<<")>=0;\n";
+                } else o<<"bool take="<<reg(w>>21&31)<<(op!=5?"==":"!=")<<reg(w>>16&31)<<";\n";
             }
             if(op==3) o<<"s.lo[31]="<<pc+8<<";\n";
             if(!op) o<<"auto target=uint32_t(s.lo[31]);\n";
+            if(op==20 && read(pc+4))o<<"if(take) ";
             emit(read(pc+4));
             if(!op || op==3){
                 check(pc+4==end);
                 o<<"s.pc="<<(op?to_string(dest):"target")<<";return;\n";
             } else {
-                check(dest>=start && dest<=end);
+
                 if(op!=2)o<<"if(take) ";
-                o<<"goto L"<<dest<<";\n";
+                if(dest<start || dest>end)o<<"{s.pc="<<dest<<";return;}\n";
+                else o<<"goto L"<<dest<<";\n";
             }
             pc+=4;
         } else emit(w);

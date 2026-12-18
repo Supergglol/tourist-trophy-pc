@@ -1,9 +1,12 @@
 #include <vector>
+#include <atomic>
 #include <fstream>
 #include <cstring>
 #include <algorithm>
 void require(bool ok){if(!ok) throw std::runtime_error("PAL range mismatch");}
 struct Machine : State {
+    uint32_t fp[32]{},sa{},acc{},control{};
+    uint64_t special[4]{};
     std::vector<uint8_t> ram = std::vector<uint8_t>(0x2000000,0xa5);
     uint64_t read(uint32_t a,unsigned n){
         require(n<=8 && a%n==0 && a<=ram.size()-n);
@@ -18,7 +21,12 @@ struct Machine : State {
     }
 };
 #include "blocks.inc"
+#ifdef CORE_PASS
+#include "core.inc"
+#endif
+#include "flow.hpp"
 void testRanges(){
+    testFlow();
     Machine s;
     std::ifstream elf("SCES_533.72",std::ios::binary);
     elf.seekg(0x30680);
