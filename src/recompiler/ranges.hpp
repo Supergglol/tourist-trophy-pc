@@ -32,6 +32,7 @@ void emitRange(ostream& o, Read read, unsigned start, unsigned end) {
         switch(op){
         case 32:o<<y<<"=int8_t(s.read("<<addr<<",1))";break;
         case 41:o<<"s.store("<<addr<<",2,"<<y<<")";break;
+        case 25:o<<y<<"="<<x<<"+uint64_t(int64_t("<<int16_t(k)<<"))";break;
         case 55: o<<y<<"=s.read("<<addr<<",8)";break;
         case 15: o<<y<<"=sx("<<(w<<16)<<"u)"; break;
         case 9: o<<y<<"=sx("<<addr<<")"; break;
@@ -64,6 +65,7 @@ void emitRange(ostream& o, Read read, unsigned start, unsigned end) {
             case 35:o<<"sx(uint32_t("<<x<<"-"<<y<<"))";break;
             case 36:o<<x<<"&"<<y;break;
             case 37:o<<x<<"|"<<y;break;
+            case 47:o<<x<<"-"<<y;break;
             case 45:o<<x<<"+"<<y;break;
             case 56: case 60:check(!a);o<<y<<"<<"<<((w>>6&31)+(w&4?32:0));break;
             default:check(false);
@@ -80,7 +82,12 @@ void emitRange(ostream& o, Read read, unsigned start, unsigned end) {
             check(pc==end);
             o<<"require(s.status&4);s.status&=~4u;s.pc=s.errorPC;return;\n";
         } else if(w==0x04190000)emit(w);
-        else if(w==12){
+        else if((w&0xfc1fffff)==0x0000f809){
+            check(pc+4==end);
+            o<<"auto dest=uint32_t("<<reg(w>>21&31)<<"); s.lo[31]="<<pc+8<<";\n";
+            emit(read(pc+4));
+            o<<"s.pc=dest;return;\n";pc+=4;
+        } else if(w==12){
             check(pc==end);
             o<<"s.pc="<<pc<<";return;\n";
         } else if(op==2 || op==3 || op==4 || op==5 || op==20 || op==21 || op==7 || op==1 || w==0x03e00008){

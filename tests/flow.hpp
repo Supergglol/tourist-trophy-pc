@@ -1,4 +1,5 @@
 #pragma once
+#include <chrono>
 #include <fcntl.h>
 #include <io.h>
 #include <cstdio>
@@ -10,10 +11,12 @@ struct Session {
     static constexpr unsigned temp=0x500000,output=0x800000;
     uint32_t compressed=0,bytes=0;
     uint32_t threadEntry=0,stack=0,gp=0,arg=0;
+    bool held=false;
     bool started=false,waiting=false;
     uint32_t handler=0;
     bool enabled=false;
     unsigned copies=0,flushes=0;
+    unsigned dates=0;
     uint32_t osd=0;
     unsigned installed=0;
     unsigned semas=0,steps=0;
@@ -64,7 +67,14 @@ struct Session {
             require(r[3]==47);r[2]=1;break;
         case 0x4fddf4: case 0x1020c34:
             require(r[3]==41 && r[4]==1 && r[5]==1);r[2]=0;break;
+        case 0x1020dc4:
+            require(r[3]==66 && r[4]==2 && held);
+            held=false;r[2]=2;break;
         case 0x4fdfa4: case 0x1020de4:
+            if(r[4]==2){
+                require(r[3]==68 && !held);
+                held=true;r[2]=2;break;
+            }
             require(r[3]==68 && r[4]==3 && started && semas==3);
             waiting=true;return false;
         case 0x4fdc54: case 0x1020a94:
@@ -124,6 +134,20 @@ struct Session {
         case 0x100a5a0:
             require(r[4]==1855347);
             r[2]=temp;s.pc=r[31];return true;
+        case 0x100e1d0: case 0x483a48: {
+            // The caller subtracts two timestamps, so the common epoch cancels.
+            using namespace std::chrono;
+            auto a=r[4];
+            year_month_day date{year(int(s.read(a,2))),month(unsigned(s.read(a+2,1))),day(unsigned(s.read(a+3,1)))};
+            require(date.ok() && int(date.year())==2001);
+            auto value=sys_days(date)+hours(s.read(a+4,1))+minutes(s.read(a+5,1))+seconds(s.read(a+6,1));
+            r[2]=value.time_since_epoch().count();
+            ++dates;s.pc=r[31];return true;
+        }
+        case 0x101a718: case 0x4df2b8:
+            // No adjustment for the default OSD fallback (UTC+9, no DST).
+            require(osd==0 && dates==1);
+            s.pc=r[31];return true;
         case 0x1001000:
             require(r[5]==5370984 && !s.read(r[4],4));
             s.store(r[4],4,output);
@@ -188,7 +212,7 @@ void testFlow(bool stream=false){
     boot.pc=0x1000008;
     Session startup;
     startup.run(boot);
-    require(boot.pc==0x100e1d0 && boot.read(boot.lo[4],2)==2001 && startup.enabled && boot.mode==0x382 && boot.compare==65535 && startup.installed==18 && startup.semas==3);
+    require(boot.pc==0x100bbd0 && !startup.held && boot.lo[17]==0x102f630 && boot.read(0x104e368,4)==0x104e1d0 && startup.dates==2 && !boot.read(0x102f738,8) && startup.enabled && boot.mode==0x382 && boot.compare==65535 && startup.installed==18 && startup.semas==3);
     startup.checkWorker(boot);
     // Independent ROM version probe, entered explicitly after the startup test.
     boot.pc=0x101a070;
@@ -278,7 +302,7 @@ void testFlow(bool stream=false){
     core.pc=entry;
     Session game;
     game.run(core);
-    require(core.pc==0x483a48 && core.read(core.lo[4],2)==2001 && game.enabled && core.mode==0x382 && core.compare==65535 && game.installed==18 && game.semas==3);
+    require(core.pc==0x1046f8 && game.dates==2 && !core.read(0x596520,8) && game.enabled && core.mode==0x382 && core.compare==65535 && game.installed==18 && game.semas==3);
     game.checkWorker(core);
     require(core.read(0x779cc0,4)==0x7aa800 && core.read(0x779cc4,4)==game.heapEnd);
     require(core.timerReads==1 && game.flushes==5 && game.copies==3);

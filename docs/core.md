@@ -32,3 +32,9 @@ Ambas entradas completan 327 transiciones antes de parar en 0x0100E1D0 y 0x00483
 Una prueba independiente entra en 0x0101A070, comprueba la solicitud de rom0:ROMVER y devuelve error de apertura. La rutina regresa con la pila restaurada y el primer byte del búfer a cero. No se ha comprobado el efecto posterior de ese error.
 
 El flujo principal está pendiente de la conversión de calendario a tiempo, la inicialización de la E/S y el acceso original al disco. El descriptor usado para ejecutar el cargador sigue procediendo del banco de pruebas. Ninguno de estos ensayos prueba el arranque completo.
+
+## Después de launcher-v0.1.0
+
+El ELF llega a 0x0100BBD0 después de 365 transiciones. Se recompiló JALR con su ranura de retardo y se comprobó la primera llamada de la tabla de inicialización. CORE llega a 0x001046F8 tras 350 transiciones. La prueba usa chrono para la diferencia entre dos fechas y admite solamente la configuración OSD inicial sin cambio de zona. No se ha implementado el reloj de consola.
+
+El descriptor de CORE.TT y el traspaso entre programas aún dependen del ensayo. La prerelease corresponde al hito anterior de 327 transiciones.
