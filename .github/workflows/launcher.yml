@@ -1,0 +1,27 @@
+name: Experimental Windows launcher
+on:
+  push:
+    tags: ['launcher-v*']
+permissions:
+  contents: write
+jobs:
+  package:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - shell: pwsh
+        run: |
+          cmake -S . -B build -A x64
+          if ($LASTEXITCODE) { exit 1 }
+          cmake --build build --config Release --target TTLauncher
+          if ($LASTEXITCODE) { exit 1 }
+          Copy-Item build/Release/TTLauncher.exe build/
+          ./Package.ps1
+          Get-FileHash build/TTLauncher-win64.zip
+      - shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create $env:GITHUB_REF_NAME build/TTLauncher-win64.zip --verify-tag --prerelease --title "TTLauncher x64 experimental" --notes "Prueba de recompilación, todavía sin juego ni mando. Extrae el ZIP y abre TTLauncher.exe. Requiere tu ISO PAL SCES-53372 y las herramientas indicadas en README.md."
