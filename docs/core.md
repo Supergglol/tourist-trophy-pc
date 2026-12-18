@@ -38,3 +38,9 @@ El flujo principal está pendiente de la conversión de calendario a tiempo, la 
 El ELF llega a 0x0100BBD0 después de 365 transiciones. Se recompiló JALR con su ranura de retardo y se comprobó la primera llamada de la tabla de inicialización. CORE llega a 0x001046F8 tras 350 transiciones. La prueba usa chrono para la diferencia entre dos fechas y admite solamente la configuración OSD inicial sin cambio de zona. No se ha implementado el reloj de consola.
 
 El descriptor de CORE.TT y el traspaso entre programas aún dependen del ensayo. La prerelease corresponde al hito anterior de 327 transiciones.
+
+## 0.1.2 · Primer acceso al registro gráfico
+
+La ruta del ELF recorre los tres constructores y alcanza 0x01019ED0 tras 429 transiciones. Se usa una reserva temporal lineal para cadenas y se reproduce la búsqueda de terminador con límites. El código original limpia 0x1840 bytes de scratchpad desde 0x70002000 y selecciona el valor 3 en 0x700020B0. La prueba comprueba dos escrituras de 8 a 0x12001000. Al faltar reloj de vídeo, las lecturas devuelven cero y el programa agota su bucle de 0x3A980 consultas. No hay renderizado.
+
+La ruta interna permanece en 0x001046F8 tras 350 transiciones. La lectura de CORE.TT todavía depende de la prueba, sin transferencia continua entre las entradas. No se ha alcanzado el menú.

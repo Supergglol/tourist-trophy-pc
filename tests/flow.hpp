@@ -5,6 +5,7 @@
 #include <cstdio>
 // Narrow PAL compatibility services. Unrecognized PCs stop the trace.
 struct Session {
+    uint32_t arena=0x1100000;
     uint32_t heapStart=0,heapEnd=0;
     // Test KSEG0 table backed by local RAM, not a console BIOS address.
     static constexpr uint32_t table=0x80010000;
@@ -39,7 +40,7 @@ struct Session {
             heapStart=r[4]; heapEnd=0x1ff8000;
             break;
         case 0x4fdf64: case 0x1020da4:
-            require(r[3]==64 && semas<3);
+            require(r[3]==64 && semas<4);
             require(s.read(r[4]+4,4)==(semas==2?255:1) && s.read(r[4]+8,4)==(semas==2?0:1));
             r[2]=++semas;
             break;
@@ -75,7 +76,7 @@ struct Session {
                 require(r[3]==68 && !held);
                 held=true;r[2]=2;break;
             }
-            require(r[3]==68 && r[4]==3 && started && semas==3);
+            require(r[3]==68 && r[4]==3 && started && semas>=3);
             waiting=true;return false;
         case 0x4fdc54: case 0x1020a94:
             require(r[3]==16 && r[4]==11 && r[5] && !r[6] && !handler);
@@ -164,8 +165,23 @@ struct Session {
         case 0x1000e58:
             require(s.read(r[4],4)==temp && r[5]==2);
             s.store(r[4],4,0);s.pc=r[31];return true;
+        case 0x1009e18:{
+            require(r[4]<s.ram.size());
+            auto first=s.ram.begin()+s.lo[4];
+            auto end=std::find(first,s.ram.end(),0);
+            require(end!=s.ram.end());
+            r[2]=end-first;s.pc=r[31];return true;
+        }
+        case 0x101ee70:
+            require(r[4]>0 && r[4]<4096 && arena+4096<heapEnd);
+            r[2]=arena;arena+=(r[4]+15)&~15u;s.pc=r[31];return true;
         case 0x4f9da0: case 0x10204b0: case 0x10202fc: {
             auto dst=r[4],src=r[5],n=r[6];
+            if(dst==0x70002000 && s.pc==0x10204b0){
+                require(!src && n==0x1840);
+                std::memset(s.scratch+0x2000,0,n);
+                r[2]=dst;s.pc=r[31];return true;
+            }
             require(n<=s.ram.size() && dst<=s.ram.size()-n);
             if(s.pc!=0x10202fc)std::memset(&s.ram.at(dst),int(src&255),n);
             else {
@@ -212,7 +228,7 @@ void testFlow(bool stream=false){
     boot.pc=0x1000008;
     Session startup;
     startup.run(boot);
-    require(boot.pc==0x100bbd0 && !startup.held && boot.lo[17]==0x102f630 && boot.read(0x104e368,4)==0x104e1d0 && startup.dates==2 && !boot.read(0x102f738,8) && startup.enabled && boot.mode==0x382 && boot.compare==65535 && startup.installed==18 && startup.semas==3);
+    require(boot.pc==0x1019ed0 && boot.csrWrites==2 && boot.csrReads==0x3a980 && boot.read(0x700020b0,8)==3 && boot.read(0x70002110,4)==4 && !startup.held && boot.read(0x104e368,4)==0x104e1d0 && startup.dates==2 && !boot.read(0x102f738,8) && startup.enabled && boot.mode==0x382 && boot.compare==65535 && startup.installed==18 && startup.semas==4);
     startup.checkWorker(boot);
     // Independent ROM version probe, entered explicitly after the startup test.
     boot.pc=0x101a070;
