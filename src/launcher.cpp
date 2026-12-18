@@ -25,8 +25,11 @@ int wmain(int argc,wchar_t** argv){
     }
     std::filesystem::current_path(dir);
     auto quoted=L"\""+iso+L"\"";
-    auto result=_wspawnlp(_P_WAIT,L"pwsh.exe",L"pwsh.exe",L"-NoProfile",L"-File",L"Launcher.ps1",quoted.c_str(),nullptr);
-    if(result==-1)std::cerr<<"No se pudo iniciar PowerShell 7\n";
+    wchar_t system[MAX_PATH]{};
+    if(!GetSystemDirectoryW(system,MAX_PATH)) return 3;
+    auto shell=std::filesystem::path(system)/L"WindowsPowerShell"/L"v1.0"/L"powershell.exe";
+    auto result=_wspawnl(_P_WAIT,shell.c_str(),L"powershell.exe",L"-NoProfile",L"-File",L"Launcher.ps1",quoted.c_str(),nullptr);
+    if(result==-1)std::cerr<<"No se pudo iniciar Windows PowerShell\n";
     if(argc==1){std::cout<<"Pulsa Enter para salir.\n";std::cin.get();}
     return result==0?0:1;
 }

@@ -7,4 +7,8 @@ foreach($file in $files){
     Copy-Item -LiteralPath $file -Destination $target
 }
 Copy-Item -LiteralPath 'build/TTLauncher.exe' -Destination $stage
-[IO.Compression.ZipFile]::CreateFromDirectory($stage,(Join-Path $PWD.Path 'build/TTLauncher-win64.zip'))
+Add-Type -AssemblyName System.IO.Compression.FileSystem
+$zip=Join-Path $PWD.Path 'build/TTLauncher-win64.zip'
+[IO.Compression.ZipFile]::CreateFromDirectory($stage,"$stage.zip")
+[IO.File]::Copy("$stage.zip",$zip,$true)
+$stage

@@ -15,7 +15,7 @@ add_executable(probe tests/probe.cpp blocks.inc)
 target_include_directories(probe PRIVATE "${CMAKE_BINARY_DIR}")
 enable_testing()
 add_test(NAME pal_blocks COMMAND probe)
-find_program(PWSH pwsh REQUIRED)
+set(PWSH "$ENV{SystemRoot}/System32/WindowsPowerShell/v1.0/powershell.exe")
 set(INSPECT "${CMAKE_SOURCE_DIR}/InspectCore.ps1")
 add_custom_command(OUTPUT core.inc
  COMMAND "${PWSH}" -NoProfile -File "${INSPECT}" -Build "${CMAKE_BINARY_DIR}" -Generate
