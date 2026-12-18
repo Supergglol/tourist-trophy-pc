@@ -1,0 +1,56 @@
+#include <vector>
+#include <fstream>
+#include <cstring>
+#include <algorithm>
+void require(bool ok){if(!ok) throw std::runtime_error("PAL range mismatch");}
+struct Machine : State {
+    std::vector<uint8_t> ram = std::vector<uint8_t>(0x2000000,0xa5);
+    uint64_t read(uint32_t a,unsigned n){
+        require(n<=8 && a%n==0 && a<=ram.size()-n);
+        uint64_t v=0;
+        std::memcpy(&v,&ram[a],n);
+        return v;
+    }
+    void store(uint32_t a,unsigned n,uint64_t v){
+        require(a%n==0 && a<=ram.size()-n);
+        if(n==16) std::memset(&ram[a],0,16);
+        else std::memcpy(&ram[a],&v,n);
+    }
+};
+#include "blocks.inc"
+void testRanges(){
+    Machine s;
+    std::ifstream elf("SCES_533.72",std::ios::binary);
+    elf.seekg(0x30680);
+    require(bool(elf.read(reinterpret_cast<char*>(&s.ram[0x102f680]),0x14224)));
+    auto left=s.ram[0x10438ff];
+    run_100011c(s);
+    require(s.pc==0x10001c8 && s.lo[3]==60 && s.lo[4]==0x104b8f0 &&
+        s.lo[5]==0x1ff8000 && s.lo[6]==0x8000 && s.lo[7]==0x1043980 &&
+        s.lo[8]==0x1000228 && s.lo[28]==s.lo[4]);
+    require(s.ram[0x10438ff]==left && s.ram[0x10563ec]==0xa5 &&
+        std::all_of(s.ram.begin()+0x1043900,s.ram.begin()+0x10563ec,[](auto b){return !b;}));
+    // Inject a test stack address instead of implementing kernel syscall 60.
+    s.lo[2]=0x1ff7000;
+    run_10001cc(s);
+    require(s.pc==0x10001e4 && s.lo[3]==61 && s.lo[29]==0x1ff7000 &&
+        s.lo[4]==0x10563ec && s.lo[5]==UINT64_MAX);
+    run_100032c(s);
+    require(s.pc==0x1016410 && s.lo[31]==0x1000360);
+    for(auto offset:{4,16,28,40}) require(s.read(s.lo[29]+offset,4)==0x103ef78);
+    std::ifstream core("CORE.TT",std::ios::binary);
+    uint64_t expected=0;
+    require(bool(core.read(reinterpret_cast<char*>(&expected),8)));
+    core.seekg(0);
+    require(bool(core.read(reinterpret_cast<char*>(&s.ram[0x1049c40]),64)));
+    s.lo[4]=0x1049c40;
+    run_1005848(s);
+    require(s.lo[16]==expected && s.pc==0x1005668 && s.lo[31]==0x10058c0);
+    auto dst=s.lo[4];
+    require(dst==0x1ff6f80);
+    run_1005668(s);
+    require(s.pc==0x10058c0 && s.lo[5]==16);
+    for(unsigned i=0;i<16;i++) require(s.ram[dst+i]==(s.ram[0x103f7d0+i]^0x55));
+    require(s.ram[dst+16]==0xa5);
+    std::cout<<"Five PAL ranges passed: startup, syscall boundaries, name table and CORE prefix\n";
+}

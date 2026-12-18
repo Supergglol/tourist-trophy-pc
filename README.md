@@ -1,6 +1,6 @@
 # Tourist Trophy PC · prototipo de recompilación
 
-**Estado experimental. Todavía no ejecuta el juego completo.** El lanzador verifica tu ISO, compila dos bloques originales a x64, ejecuta las pruebas y analiza el arranque. No se distribuyen archivos del juego.
+**Estado experimental. Todavía no ejecuta el juego completo.** El lanzador verifica tu ISO, compila siete tramos originales a x64, ejecuta las pruebas y analiza el arranque. No se distribuyen archivos del juego.
 
 ## Uso en Windows x64
 

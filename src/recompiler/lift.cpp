@@ -7,6 +7,7 @@ using namespace std;
 void check(bool ok) {
     if (!ok) throw runtime_error("Unexpected ELF or unsupported block");
 }
+#include "ranges.hpp"
 int main(int argc,char** argv) try {
     check(argc==3);
     ifstream f(argv[1],ios::binary);
@@ -51,6 +52,13 @@ int main(int argc,char** argv) try {
         }
         out<<"  s.pc=target;\n}\n";
     }
+    check(word(0x54)==1 && word(0x58)==4096 && word(0x5c)==0x1000000);
+    auto code=[&](unsigned pc){return word(pc-0xfff000);};
+    emitRange(out,code,0x100011c,0x10001c8);
+    emitRange(out,code,0x10001cc,0x10001e4);
+    emitRange(out,code,0x100032c,0x100035c);
+    emitRange(out,code,0x1005848,0x10058bc);
+    emitRange(out,code,0x1005668,0x100569c);
     ofstream dest(argv[2]);
     dest<<out.str();
     dest.close();

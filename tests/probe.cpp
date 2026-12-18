@@ -12,8 +12,9 @@ struct State {
         return value;
     }
 };
-#include "blocks.inc"
+#include "ranges_test.hpp"
 int main(){
+    testRanges();
     for(uint32_t x:{0u,1u,0x7fffffffu,0x80000000u,0xffffffffu}){
         State s;
         s.value=x;
