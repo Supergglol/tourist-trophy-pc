@@ -1,0 +1,9 @@
+*.iso
+*.url
+*.TT
+*.IMG
+*.IRX
+SCES_*
+/generated/
+/original/
+/build*/
