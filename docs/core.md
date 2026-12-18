@@ -16,3 +16,11 @@ Dos campos de longitud de 128 bytes preceden a una estructura que empieza en el 
 La segunda pasada recompila instrucciones leídas de la primera región. La prueba carga ambos segmentos. El ELF comienza en 0x01000008 y el segundo programa en 0x00100008. Cada prueba sigue las llamadas y los retornos mediante el PC generado. Aún son contextos distintos. No se ha ejecutado la transferencia de control del cargador al segundo programa.
 
 En el primer ensayo ambas rutas alcanzaron SetSyscall (116) después de 18 transiciones. Se usan modelos parciales de SetupThread, SetupHeap y CreateSema, una pila de prueba sin argumentos y sustituciones de copia y relleno de memoria. No hay planificador ni BIOS. Nombres de servicios según [EE Syscalls](https://www.psdevwiki.com/ps2/Syscalls). El recuento incluye servicios y bloques, no instrucciones ni ciclos. No se ha comparado con una consola.
+
+## Cargador y temporizadores
+
+La prueba entra con un descriptor de archivo en 0x01004338. Las llamadas originales enlazan la comprobación, la reserva temporal y la transformación. En 0x0100CC88 el proceso envía los datos por tubería a DeflateStream, recibe la salida en RAM y retoma el retorno guardado. El código original separa las tres regiones. El adaptador de PC comprueba y copia los dos segmentos antes de entregar el control a la segunda entrada. La prueba negativa cambia un byte en RAM y comprueba el rechazo por la rutina de integridad.
+
+Ambos programas registran servicios en una tabla experimental de RAM. Se traduce el manejador copiado en 0x80076000 y se comprueba su correspondencia con los datos del ELF. Se supone inactivo el temporizador 3. Se comprueba que el programa configura el temporizador 2 con modo 0x382 y comparación 65535 y registra la línea 11. Referencia de registros en [Memory Map](https://www.psdevwiki.com/ps2/Memory_Map). El modelo no genera ticks ni entrega interrupciones asíncronas.
+
+Tras 153 transiciones cada entrada alcanzó la inicialización de servicios en 0x01021B78 y 0x004FED38. Este punto es posterior a los dos registros SetSyscall del primer ensayo. La prueba no conecta todavía el inicio del ELF con la creación del descriptor de archivo. El modo de prueba reserva direcciones fijas y presupone los tamaños observados en la ISO PAL.

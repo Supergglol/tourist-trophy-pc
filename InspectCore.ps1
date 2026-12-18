@@ -6,6 +6,10 @@ $start.FileName=Join-Path $start.WorkingDirectory 'probe.exe'
 $start.Arguments='--stream'
 $start.UseShellExecute=$false
 $start.RedirectStandardOutput=$true
+if(!$Generate){
+    $start.FileName=Join-Path $Build 'coretest.exe'
+    $start.RedirectStandardInput=$true
+}
 $proc=[Diagnostics.Process]::Start($start)
 try {
     $stream=$proc.StandardOutput.BaseStream
@@ -13,7 +17,9 @@ try {
     $type=$br.ReadUInt16()
     $length=$br.ReadUInt32()
     if($type -ne 257 -or $length -gt 32MB){throw 'Header mismatch'}
-    $z=[IO.Compression.DeflateStream]::new($stream,[IO.Compression.CompressionMode]::Decompress,$true)
+    $data=$br.ReadBytes(1855341)
+    if($data.Length -ne 1855341){throw 'Incomplete compressed stream'}
+    $z=[IO.Compression.DeflateStream]::new([IO.MemoryStream]::new($data),[IO.Compression.CompressionMode]::Decompress,$true)
     $buf=[byte[]]::new($length)
     $used=0
     while($used -lt $length){
@@ -22,6 +28,10 @@ try {
         $used+=$n
     }
     if($z.ReadByte() -ne -1){throw 'Excess output'}
+    if(!$Generate){
+        $proc.StandardInput.BaseStream.Write($buf,0,$used)
+        $proc.StandardInput.Close()
+    }
     $stream.CopyTo([IO.Stream]::Null)
     $proc.WaitForExit()
     if($proc.ExitCode){throw 'Native processing failed'}
@@ -43,20 +53,13 @@ try {
     $child.WorkingDirectory=$Build
     $child.UseShellExecute=$false
     $child.RedirectStandardInput=$true
-    if($Generate){
-        $child.FileName=Join-Path $Build 'lift.exe'
-        $child.Arguments='--core core.inc'
-    } else {
-        $child.FileName=Join-Path $Build 'coretest.exe'
-    }
+    if(!$Generate){return}
+    $child.FileName=Join-Path $Build 'lift.exe'
+    $child.Arguments='--core core.inc'
     $worker=[Diagnostics.Process]::Start($child)
     try {
         $pipe=$worker.StandardInput.BaseStream
-        if($Generate){$pipe.Write($buf,($first+8),0x410000)}
-        else {
-            $pipe.Write($buf,($first+8),$len)
-            $pipe.Write($buf,($second+8),$len2)
-        }
+        $pipe.Write($buf,($first+8),0x410000)
         $worker.StandardInput.Close()
         $worker.WaitForExit()
         if($worker.ExitCode){throw 'CORE worker failed'}

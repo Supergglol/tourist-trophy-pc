@@ -8,13 +8,22 @@ struct Machine : State {
     uint32_t fp[32]{},sa{},acc{},control{};
     uint64_t special[4]{};
     std::vector<uint8_t> ram = std::vector<uint8_t>(0x2000000,0xa5);
+    unsigned timerReads=0,status=0x10000,errorPC=0;
+    uint32_t count=0,mode=0,compare=0;
     uint64_t read(uint32_t a,unsigned n){
+        if(a>=0x80076000 && a<0x80076740 && n==4)a-=0x80000000;
+        if(a==0x10001010 && n==4)return mode;
+        if(a==0x10001810 && n==4){++timerReads;return 0;} // Test: timer 3 inactive
         require(n<=8 && a%n==0 && a<=ram.size()-n);
         uint64_t v=0;
         std::memcpy(&v,&ram[a],n);
         return v;
     }
     void store(uint32_t a,unsigned n,uint64_t v){
+        if(a==0xb0001000 && n==4){count=v&65535;return;}
+        if(a==0xb0001010 && n==4){mode=v&0x3ff;return;}
+        if(a==0xb0001020 && n==4){compare=v&65535;return;}
+        if(a>=0x80076000 && a<0x80076740 && n==4)a-=0x80000000;
         require(a%n==0 && a<=ram.size()-n);
         if(n==16) std::memset(&ram[a],0,16);
         else std::memcpy(&ram[a],&v,n);
