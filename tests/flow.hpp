@@ -14,6 +14,8 @@ struct Session {
     uint32_t threadEntry=0,stack=0,gp=0,arg=0;
     bool held=false;
     bool started=false,waiting=false;
+    unsigned intcMask=0;
+    bool dmaLock[3]{};
     uint32_t handler=0;
     bool enabled=false;
     unsigned copies=0,flushes=0;
@@ -70,19 +72,23 @@ struct Session {
         case 0x4fddf4: case 0x1020c34:
             require(r[3]==41 && r[4]==1 && r[5]==1);r[2]=0;break;
         case 0x1020dc4:
+            if(r[4]>=5 && r[4]<=7){require(dmaLock[r[4]-5]);dmaLock[r[4]-5]=false;r[2]=r[4];break;}
             require(r[3]==66 && r[4]==2 && held);
             held=false;r[2]=2;break;
         case 0x4fdfa4: case 0x1020de4:
+            if(r[4]>=5 && r[4]<=7){require(!dmaLock[r[4]-5]);dmaLock[r[4]-5]=true;r[2]=r[4];break;}
             if(r[4]==2){
                 require(r[3]==68 && !held);
                 held=true;r[2]=2;break;
             }
             require(r[3]==68 && r[4]==3 && started && semas>=3);
             waiting=true;return false;
-        case 0x4fdc54: case 0x1020a94:
+        case 0x1020a84: case 0x4fdc54: case 0x1020a94:
+            if(r[4]<6){require(r[3]==16 && r[5] && !r[6]);intcMask|=1<<r[4];r[2]=2+r[4];break;}
             require(r[3]==16 && r[4]==11 && r[5] && !r[6] && !handler);
             handler=r[5];r[2]=1;break;
         case 0x4fdca4: case 0x1020ae4:
+            if(r[4]<6){require(r[3]==20 && (intcMask&(1<<r[4])));r[2]=1;break;}
             require(r[3]==20 && handler && r[4]==11 && !enabled);
             enabled=true;r[2]=1;break;
         case 0x509bcc: case 0x102c3f4:
@@ -108,7 +114,7 @@ struct Session {
             s.pc=s.read((table&0x1fffffff)+4*90,4);
             return true;
         case 0x4fe1e4: case 0x1021024:
-            require(r[3]==100 && r[4]==(flushes%2)*2 && flushes<5);
+            require(r[3]==100 && r[4]==(flushes<5?(flushes%2)*2:0));
             std::atomic_thread_fence(std::memory_order_seq_cst);
             ++flushes;break;
         case 0x5072c4: case 0x102a104: {
@@ -189,9 +195,9 @@ struct Session {
             r[2]=arena;arena+=(r[4]+15)&~15u;s.pc=r[31];return true;
         case 0x4f9da0: case 0x10204b0: case 0x10202fc: {
             auto dst=r[4],src=r[5],n=r[6];
-            if(dst==0x70002000 && s.pc==0x10204b0){
-                require(!src && n==0x1840);
-                std::memset(s.scratch+0x2000,0,n);
+            if(dst>=0x70002000 && dst<0x70004000 && s.pc==0x10204b0){
+                require(!src && n<=0x70004000-dst);
+                std::memset(s.scratch+(dst-0x70000000),0,n);
                 r[2]=dst;s.pc=r[31];return true;
             }
             require(n<=s.ram.size() && dst<=s.ram.size()-n);
@@ -218,7 +224,8 @@ struct Session {
         static_cast<State&>(s)=parent;
     }
     void run(Machine& s){
-        while(advance(s)){}
+        try{while(advance(s)){}}
+        catch(const std::exception& e){std::cerr<<"fault "<<std::hex<<s.pc<<" "<<e.what()<<std::endl;throw;}
         std::cerr<<"stopped at "<<std::hex<<s.pc<<std::dec<<" after "<<steps-1<<" transitions\n";
     }
 };
@@ -240,7 +247,8 @@ void testFlow(bool stream=false){
     boot.pc=0x1000008;
     Session startup;
     startup.run(boot);
-    require(boot.pc==0x10140f0 && boot.dmaStat==0x70000 && boot.dmaCtrl==1 && boot.gifMode==4 && boot.vuReset==0x202 && boot.read(0x700020e4,2)==640 && boot.read(0x700020e6,2)==448 && boot.video.configured && boot.video.fields==1 && boot.csrReads==4 && boot.read(0x700020b0,8)==3 && boot.read(0x70002110,4)==4 && !startup.held && boot.read(0x104e368,4)==0x104e1d0 && startup.dates==2 && !boot.read(0x102f738,8) && startup.enabled && boot.mode==0x382 && boot.compare==65535 && startup.installed==18 && startup.semas==7);
+    require(boot.pc==0x1000968 && boot.dmaStat==0x70003 && boot.dmaCtrl==1 && boot.gifMode==4 && boot.vuReset==0x202 && boot.read(0x700020e4,2)==640 && boot.read(0x700020e6,2)==448 && boot.video.configured && boot.video.fields==1 && boot.csrReads==4 && boot.read(0x700020b0,8)==3 && boot.read(0x70002110,4)==4 && !startup.held && boot.read(0x104e368,4)==0x104e1d0 && startup.dates==2 && !boot.read(0x102f738,8) && startup.enabled && boot.mode==0x382 && boot.compare==65535 && startup.installed==18 && startup.semas==7);
+    require(boot.lo[31]==0x10005ac && startup.intcMask==37);
     startup.checkWorker(boot);
     // Independent ROM version probe, entered explicitly after the startup test.
     boot.pc=0x101a070;
@@ -254,12 +262,18 @@ void testFlow(bool stream=false){
     startup.run(boot);
     require(!boot.pc && boot.lo[29]==savedStack && boot.lo[2]==0x10369a8 && !boot.read(boot.lo[2],1));
     require(boot.read(0x1049c80,4)==0x10563f0 && boot.read(0x1049c84,4)==startup.heapEnd);
-    require(boot.timerReads==1 && startup.flushes==5 && startup.copies==3);
+    require(boot.timerReads==1 && startup.flushes==7 && startup.copies==3);
     require(!std::memcmp(&boot.ram[0x76000],&boot.ram[0x1037630],0x740));
     require(boot.read(0x1036e48,4)==Session::table);
     require(boot.read(0x1036e60,4)==1 && boot.read(0x1036e64,4)==2);
     require(startup.heapStart==0x10563ec && startup.heapEnd>startup.heapStart);
 
+    for(unsigned ch:{0u,1u}){
+        unsigned size=ch?0x3ff0:0x920,src=ch?0x102f980:0x1042480;
+        require(boot.bus.uploaded[ch]==size && !startup.dmaLock[ch]);
+        require(!std::memcmp(ch?boot.bus.vu1.data():boot.bus.vu0.data(),&boot.ram[src],size));
+        std::cerr<<"VIF"<<ch<<" verified "<<size<<" bytes\n";
+    }
     Machine core;
     loadSegments(core);
     std::ifstream input("CORE.TT",std::ios::binary);

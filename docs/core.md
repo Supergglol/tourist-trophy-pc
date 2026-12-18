@@ -50,3 +50,11 @@ La ruta interna permanece en 0x001046F8 tras 350 transiciones. La lectura de COR
 La prueba PAL usa un tiempo virtual de 20 ms por campo. Al repetir la espera conocida en 0x01010A94 adelanta el reloj al próximo campo. Leer CSR no consume tiempo ni borra VSINT. El programa reconoce el evento mediante escritura. El modelo no mide ciclos del EE ni sincroniza con un monitor. Se comprueban la frontera de campo, paridad, máscara, reconocimiento y acumulación durante 60 segundos virtuales.
 
 El ELF alcanza 0x010140F0 tras 511 transiciones, con dimensiones de 640 por 448 en scratchpad. Se comprueban las escrituras iniciales y el registro de tres canales. No se implementan todavía las transferencias DMA ni los microprogramas VU. CORE continúa como prueba separada hasta 0x001046F8. No hay imagen ni menú.
+
+## 0.1.4 · Transferencias de microprogramas
+
+El flujo del ELF alcanza 0x01000968 con 49 727 transiciones. El aumento incluye un bucle repetido de preparación de datos y no representa un porcentaje del juego. En esa misma ejecución, la rutina 0x01011D88 construye cadenas de etiquetas REF y END. El modelo DMA síncrono entrega comandos VIF y carga 2336 bytes en VU0 y 16368 en VU1 mediante MPG. Se comparan ambas memorias con los datos preparados por el ELF en RAM. No se ejecutan aún los microprogramas. La finalización libera el indicador de espera de la rutina de forma síncrona, sin temporización del bus.
+
+El procesador GIF admite PACKED A+D y NOP sin PRE, con entrada directa o VIF1 DIRECT. La prueba usa datos sintéticos, comprueba los registros escritos y rechaza una lectura fuera de RAM. No hay rasterización. El siguiente tramo del ELF apunta a un recurso gzip en 0x01038880 que produce 118160 bytes en una prueba independiente de descompresión. No se ha conectado este tramo con la lectura de CORE.TT.
+
+La entrada de CORE.TT sigue en el ensayo separado. No hay arranque continuo hasta el menú.

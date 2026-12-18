@@ -1,4 +1,5 @@
 #include <vector>
+#include "../src/graphics_bus.hpp"
 #include "../src/video.hpp"
 #include <atomic>
 #include <bit>
@@ -17,6 +18,15 @@ struct Machine : State {
     unsigned timerReads=0,status=0x10001,errorPC=0;
     uint32_t count=0,mode=0,compare=0;
     PalVideo video;
+    GraphicsBus bus;
+    std::array<uint32_t,4> vf[32]{};
+    uint32_t vi[32]{},perf[4]{};
+    bool cond=false;
+    float real(unsigned i){return std::bit_cast<float>(fp[i]);}
+    void putVector(uint32_t addr,const std::array<uint32_t,4>& v){
+        require(!(addr&15));
+        for(unsigned i=0;i<4;i++)store(addr+4*i,4,v[i]);
+    }
     uint32_t vuReset=0,gifMode=0,dmaCtrl=0,dmaStat=0,dmaPriority=0;
     uint32_t channel[3][9]{},vifError[2]{};
     unsigned csrWrites=0,csrReads=0;
@@ -28,6 +38,7 @@ struct Machine : State {
 
             ++csrReads;return video.csr();
         }
+        if(n==4 && a>=0x10008000 && a<=0x1000a080 && (a&4095)<=128 && !(a&15))return channel[(a-0x10008000)>>12][(a&4095)>>4];
         if(a==0x1000e010 && n==4)return dmaStat;
         if(a==0x1000e020 && n==4)return dmaPriority;
         if(a==0x10001010 && n==4)return mode;
@@ -56,8 +67,16 @@ struct Machine : State {
         }
         if(a==0x12001010 && n==8){video.mask=v;return;}
         if(n==4 && a>=0x10008000 && a<=0x1000a080 && (a&4095)<=128 && !(a&15)){
-            require(!(v&0x100)); // Initialization only, never accept a DMA start.
-            channel[(a-0x10008000)>>12][(a&4095)>>4]=v;return;
+            unsigned ch=(a-0x10008000)>>12,reg=(a&4095)>>4;
+            channel[ch][reg]=v;
+            if(!reg && (v&256)){
+                require(dmaCtrl&1);
+                bus.transfer(ch,channel[ch],ram,scratch);
+                dmaStat|=1u<<ch;
+                // Synchronous completion of the known upload helper.
+                if(ch<2 && scratch[0x206d+12*ch]==1)scratch[0x206d+12*ch]=0;
+            }
+            return;
         }
         if(n==4)switch(a){
             case 0x10003810:case 0x10003c10: require(v==1);vifError[(a>>10)&1]=0;return;
