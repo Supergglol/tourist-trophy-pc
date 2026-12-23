@@ -1,0 +1,4 @@
+100 ms flip 0 steps 100
+350 ms flip 5 steps 180
+400 ms presentations/s 60
+600 ms flip 10 steps 230

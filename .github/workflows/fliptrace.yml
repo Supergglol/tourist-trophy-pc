@@ -1,0 +1,22 @@
+name: Fliptrace synthetic tests
+on:
+  push:
+    paths: ['tools/fliptrace/**', '.github/workflows/fliptrace.yml']
+  pull_request:
+    paths: ['tools/fliptrace/**', '.github/workflows/fliptrace.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  test:
+    strategy:
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: tools/fliptrace
+      - shell: pwsh
+        run: ./tools/fliptrace/Test-Flip.ps1

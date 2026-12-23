@@ -1,4 +1,6 @@
 *.iso
+/FUNCTIONS.db*
+/.tt-local/
 *.url
 *.TT
 *.IMG
@@ -7,3 +9,11 @@ SCES_*
 /generated/
 /original/
 /build*/
+
+notice.bmp
+notice.png
+notice.tex
+/test.png
+/notice.exe
+/pal-frame.*
+/verificacion-local.log
