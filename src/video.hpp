@@ -7,7 +7,7 @@ struct PalVideo {
     static constexpr ns period=std::chrono::milliseconds(20);
     ns phase{};
     uint64_t fields=0,mask=0;
-    bool pending=false,interlaced=true,configured=false;
+    bool frameMode=false,pending=false,interlaced=true,configured=false;
     void advance(ns dt){
         if(dt.count()<0)throw std::invalid_argument("negative interval");
         auto events=dt/period;
@@ -26,3 +26,4 @@ struct PalVideo {
     }
     bool irq()const{return pending && !(mask&0x800);}
 };
+

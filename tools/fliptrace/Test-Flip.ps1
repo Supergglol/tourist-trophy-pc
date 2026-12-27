@@ -21,7 +21,15 @@ try {
     Assert-Rejected $lines.Replace('flip 5','flip 0') 'Non-monotonic'
     Assert-Rejected $lines.Replace('flip 5','flip x') 'Malformed'
     Assert-Rejected $lines[0,3] 'Different checkpoint counts'
-    '8 synthetic checks passed'
+    $lines.Replace('600 ms','1100 ms') | Set-Content -LiteralPath $temp
+    $stats = & $tool $temp 0 10 -Baseline $sample -MaxLossPercent 50
+    if ($stats.LossPercent -ne 50 -or $stats.IntervalMedianMsPerFlip -ne 100 -or
+        $stats.IntervalP95MsPerFlip -ne 150 -or $stats.IntervalWorstMsPerFlip -ne 150) { throw 'Interval statistics' }
+    try { & $tool $temp 0 10 -Baseline $sample -MaxLossPercent 49; throw 'Missed loss' }
+    catch { if ($_.Exception.Message -notlike 'Throughput regression*') { throw } }
+    $one = & $tool $sample 0 5
+    if ($one.IntervalP99MsPerFlip -ne 50 -or $null -ne $one.LossPercent) { throw 'Single interval' }
+    '11 synthetic checks passed'
 } finally {
     Remove-Item -LiteralPath $temp
 }

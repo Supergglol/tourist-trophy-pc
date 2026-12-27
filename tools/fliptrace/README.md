@@ -9,7 +9,7 @@ From this directory with PowerShell 7, run
 ./Measure-Flip.ps1 sample.txt 0 10
 ```
 
-Expect eight passing checks and 20 flips/s over 500 ms. The synthetic 60 presentations/s line has no effect. Only these scripts and sample.txt are required.
+Expect eleven passing checks and 20 flips/s over 500 ms. The synthetic 60 presentations/s line has no effect. Only these scripts and sample.txt are required.
 
 ## Adapt another engine
 

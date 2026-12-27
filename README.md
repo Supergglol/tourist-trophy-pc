@@ -1,36 +1,38 @@
-# Tourist Trophy PAL · static recompilation research
+# Tourist Trophy PC · PAL SCES-533.72
 
-[Español](README.es.md) · [Research notes](docs/research.md) · [Roadmap](ROADMAP.md) · [Contributing](CONTRIBUTING.md) · [Licensing](LICENSE.md)
+[Español](README.es.md) · [Build guide](BUILD.md) · [Architecture](ARCHITECTURE.md) · [Roadmap](ROADMAP.md) · [Contributing](CONTRIBUTING.md) · [Licensing](LICENSE.md)
 
-How can we tell whether an optimization makes a simulation faster when the renderer interpolates frames? This project investigates that question in an experimental Windows x64 port that recompiles PAL SCES_533.72 routines to C++20. The game is incomplete. The timing experiment runs independently.
+Experimental Windows x64 port of Tourist Trophy. A static recompiler translates PS2 R5900 routines to C++20 during a local build. The executable loads resources from your own PAL disc image. **Full career completion is unverified.** Spanish progression is the current priority.
 
-## Try the experiment without a disc
+## What works in the development build
 
-From the repository root in PowerShell 7, run
+| Area | Evidence and limits |
+| --- | --- |
+| Menus and profiles | Original menus and new profiles tested in the five PAL languages. Virtual memory card save and reload tested in Spanish. |
+| Riding school | Silver in Novice 1 and 2. A scripted run reloaded both medals and rode the Suzuki Skywave in Novice 3. No third medal yet. |
+| Riding | Scripted throttle, braking and analog steering at Tsukuba. Challenge mode reached an opponent, failure and retry. Arcade has partial coverage across 15 circuits. |
+| Controls and performance | XInput detected. Full physical riding remains unverified. Earlier track runs measured about 7–12 fields/s. Rendering, audio and video are incomplete. |
+
+## Build locally
+
+Use Windows x64, PowerShell 7, Visual Studio 2022 Community with the x64 C++ tools, clang++, CMake 3.24+, Ninja and 7-Zip. Put the command-line tools on PATH. Use your own PAL SCES-533.72 1.00 image. Other revisions may fail validation. Run from the repository root with no coretest running.
 
 ```powershell
-./tools/fliptrace/Test-Flip.ps1
-./tools/fliptrace/Measure-Flip.ps1 tools/fliptrace/sample.txt 0 10
+$env:TT_DISC = 'D:\Games\Tourist Trophy.iso'
+./dev.ps1 setup
+./dev.ps1 build
+ctest --test-dir build -R 'pal_services|catalog_ops|pal_blocks|core_entry' --output-on-failure
+& './Tourist Trophy.exe' --iso $env:TT_DISC
 ```
 
-The synthetic trace advances 10 frames in half a second while reporting 60 presentations/s. Expect **20 flips/s** and eight passing checks. [Fliptrace](tools/fliptrace/README.md) can compare cumulative work at matching checkpoints in another emulator, replay tool or simulation engine. Only the standalone Fliptrace directory carries the MIT license.
+[Player guide](PORT-PC.md) covers local saves and controls. The repository contains source, address manifests and tests. Keep disc files, translated code, executables, captures, cards and analysis databases on your own machine. Older launcher releases cover earlier milestones.
 
-## Results from the private development build
+## Latest checks · 27 December 2026
 
-The main menu is the current focus. A saved run measured **22.46 flips/s** over frames 1000–1300. The final four interpolated presentation samples ranged from 53.56 to 55.55/s. Moving background artifacts remain. Startup reaches XInput handoff automatically. Physical control in this menu run remains unverified.
+The local build indexed **244,047 entry points**. Of 1,120,713 nonzero CORE text words, 144 remain unmarked. They include 86 apparent identifiers after BREAK and 58 words in cache routines. There are 89 diagnostic BREAK stops, two host cache services and nine function candidates outside the primary text range. These counts cannot predict career completion.
 
-An earlier scripted run confirmed Start at Tsukuba and later stopped during graphics processing. **Riding remains unverified.**
+Four targeted tests passed, including 1,056 string and memory checks. The scripted Novice 3 run reached field 2,411. Three of fifteen captures differed from a previous run after steering began. [Progress log](PROGRESS.md) and [handoff](CONTINUAR.md) include reproduction details in Spanish.
 
-These observations come from a separate local build. The public launcher covers early boot analysis. The synthetic timing experiment above is reproducible from this checkout.
+## Timing experiment without a disc
 
-## Public boot prototype on Windows x64
-
-1. Use a legally obtained image of your own PAL SCES-53372 1.00 disc. Other dumps may differ. SHA-256 checks byte identity only.
-2. Install Windows PowerShell 5.1, Visual Studio 2022 Community with VC x64 in its default location, Clang, CMake 3.24+, Ninja and 7-Zip. Put clang++, cmake, ninja and 7z on PATH.
-3. Open Launcher.cmd and enter the full ISO path. The launcher checks the image, builds selected ELF and CORE.TT routines and runs boot tests. Keep the build directory private.
-
-[Feasibility](docs/viabilidad.md) · [Boot analysis](docs/arranque.md) · [CORE.TT processing](docs/core.md)
-
-## Help test a second engine
-
-Run the sample, then try the [checkpoint format](tools/fliptrace/README.md) with synthetic data from your own frame counter. [Report an independent result](https://github.com/Supergglol/tourist-trophy-pc/issues/new) with your shell version, expected rate and measured rate. Please omit game data.
+Run `./tools/fliptrace/Test-Flip.ps1` in PowerShell 7 for eleven synthetic checks. The [Fliptrace example](tools/fliptrace/README.md) measures 20 simulation flips/s while the display reports 60 presentations/s. See the [research notes](docs/research.md) and [boot analysis](docs/arranque.md). The MIT license applies only to Fliptrace as described in [LICENSE.md](LICENSE.md).

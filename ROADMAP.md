@@ -1,13 +1,13 @@
-# Research roadmap
+# Roadmap
 
-These are acceptance criteria. Dates depend on the evidence collected.
+The [progress log](PROGRESS.md) records local evidence. Milestones below require repeatable results.
 
-| Stage | Question | Completion evidence |
+| Priority | Milestone | Acceptance evidence |
 | --- | --- | --- |
-| Local baseline ✓ | Can frame throughput be measured independently of interpolation? | Eight synthetic checks and a reproduced menu interval on Windows |
-| Current | Where do the moving background artifacts originate? | Compare matched frames 1149 and 1174 with an isolated reference. Record the first difference in decoded blocks or composition and add a synthetic regression case |
-| Independent replication | Can another maintainer use Fliptrace? | Document a second producer, an independent run and a mismatch that the tool detected. Verify both CI platforms |
-| Gameplay | Does physical input change bike state after Start? | Resolve the outstanding indexed texture path, then record steering and throttle response separately from scripted input |
-| v1.0 release review | Which files can be shared? | Review provenance, history and packaging. Test a clean export of explicitly licensed files without local assets before expanding the public runtime |
+| 1 | Spanish progression | Finish the riding school, challenges, championships and remaining modes. Verify rewards, unlocks, saving and reloading across restarts. Record scripted input separately from physical XInput. |
+| 2 | Compatibility | Resolve reachable BREAK and system service paths. Verify bike and circuit combinations. Repeat progression checks in the other four PAL languages. |
+| 3 | Presentation | Compare matched captures for geometry, lighting, textures, transparency, shadows, HUD and animation. Verify audio and video playback. |
+| 4 | Performance | Target 1080p and 60 real frames/s while preserving simulation timing. Track simulation progress separately from presentation with [Fliptrace](tools/fliptrace/README.md). |
+| 5 | Release review | Build from a clean checkout, verify original disc loading on a separate Windows x64 machine and audit redistribution rights before packaging. |
 
-Future maintenance target after release: review incoming reports weekly and publish a monthly summary of reproduced issues, fixes and open questions. Record actual dates and links when work happens.
+The latest run reloaded two silver medals and reached Novice 3. Complete races and the full career remain open.

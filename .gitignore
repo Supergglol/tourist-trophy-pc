@@ -17,3 +17,14 @@ notice.tex
 /notice.exe
 /pal-frame.*
 /verificacion-local.log
+/PAL-Logs/
+/Tourist Trophy.exe
+*.ttmc
+*.ttmc.bak
+__pycache__/
+*.pyc
+*.bin
+*.bmp
+*.log
+/.env
+/docs/candidatura.md

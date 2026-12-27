@@ -1,0 +1,3 @@
+Continúa aquí el port C++20 Windows x64 de Tourist Trophy PAL SCES_533.72. Lee AGENTS.md, PROGRESS.md y el inicio de CONTINUAR.md, comprueba la última traza y si coretest sigue abierto. No dupliques la ejecución ni pierdas cambios locales o archivos sin seguimiento. Todo local, nada de GitHub hasta v1.0, sin distribuir ISO, extracciones ni código generado.
+
+Sigue desde build/race-2155-gs24.log. Resuelve la subida PSMCT24 de 16×16 en GraphicsBus::upload con prueba de regresión. Recompila y verifica el guion de 2350 fotogramas hasta conducir la Honda en Tsukuba. Usa el proyecto Ghidra y FUNCTIONS.db existentes según BUILD.md. No saltes rutinas. Responde en español breve. Actualiza el relevo al terminar.

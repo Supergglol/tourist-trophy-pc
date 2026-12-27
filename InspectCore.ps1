@@ -1,17 +1,21 @@
-param([string]$Build=(Join-Path $PSScriptRoot 'build'),[switch]$Generate)
+param([string]$Build=(Join-Path $PSScriptRoot 'build'),[switch]$Generate,[switch]$Window,[switch]$WindowTest,[string]$TraceFile)
 $ErrorActionPreference='Stop'
 $start=[Diagnostics.ProcessStartInfo]::new()
 $start.WorkingDirectory=$Build
 $start.FileName=Join-Path $start.WorkingDirectory 'probe.exe'
 $start.Arguments='--stream'
+if($Window){$start.Arguments="--live"}
+if($WindowTest){$start.Arguments="--live-test"}
 $start.UseShellExecute=$false
 $start.RedirectStandardOutput=$true
 if(!$Generate){
     $start.FileName=Join-Path $Build 'coretest.exe'
     $start.RedirectStandardInput=$true
 }
+$start.RedirectStandardError=[bool]$TraceFile
 $proc=[Diagnostics.Process]::Start($start)
 try {
+    if($TraceFile){$diagnostics=$proc.StandardError.ReadToEndAsync()}
     $stream=$proc.StandardOutput.BaseStream
     $br=[IO.BinaryReader]::new($stream)
     $type=$br.ReadUInt16()
@@ -34,6 +38,7 @@ try {
     }
     $stream.CopyTo([IO.Stream]::Null)
     $proc.WaitForExit()
+    if($TraceFile){[IO.File]::WriteAllText($TraceFile,$diagnostics.GetAwaiter().GetResult())}
     if($proc.ExitCode){throw 'Native processing failed'}
     "Inflated $used bytes"
     $base=4+[BitConverter]::ToUInt16($buf,0)
@@ -54,6 +59,7 @@ try {
     $child.UseShellExecute=$false
     $child.RedirectStandardInput=$true
     if(!$Generate){return}
+    [IO.File]::WriteAllBytes((Join-Path $Build 'core-local.bin'),$buf)
     $child.FileName=Join-Path $Build 'lift.exe'
     $child.Arguments='--core core.inc'
     $worker=[Diagnostics.Process]::Start($child)
@@ -68,3 +74,6 @@ try {
     if(!$proc.HasExited){$proc.Kill()}
     $proc.Dispose()
 }
+
+
+

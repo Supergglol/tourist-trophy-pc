@@ -1,115 +1,59 @@
-#include <vector>
-#include "../src/graphics_bus.hpp"
-#include "../src/video.hpp"
-#include <atomic>
-#include <bit>
-uint64_t leadingSignBits(uint64_t x){
-    auto lane=[](uint32_t y){return std::countl_zero(y>>31?~y:y)-1;};
-    return uint64_t(lane(x)) | (uint64_t(lane(x>>32))<<32);
-}
-#include <fstream>
-#include <cstring>
-#include <algorithm>
-void require(bool ok){if(!ok) throw std::runtime_error("PAL range mismatch");}
-struct Machine : State {
-    uint32_t fp[32]{},sa{},acc{},control{};
-    uint64_t special[4]{};
-    std::vector<uint8_t> ram = std::vector<uint8_t>(0x2000000,0xa5);
-    unsigned timerReads=0,status=0x10001,errorPC=0;
-    uint32_t count=0,mode=0,compare=0;
-    PalVideo video;
-    GraphicsBus bus;
-    std::array<uint32_t,4> vf[32]{};
-    uint32_t vi[32]{},perf[4]{};
-    bool cond=false;
-    float real(unsigned i){return std::bit_cast<float>(fp[i]);}
-    void putVector(uint32_t addr,const std::array<uint32_t,4>& v){
-        require(!(addr&15));
-        for(unsigned i=0;i<4;i++)store(addr+4*i,4,v[i]);
-    }
-    uint32_t vuReset=0,gifMode=0,dmaCtrl=0,dmaStat=0,dmaPriority=0;
-    uint32_t channel[3][9]{},vifError[2]{};
-    unsigned csrWrites=0,csrReads=0;
-    uint8_t scratch[0x4000]{};
-    uint64_t read(uint32_t a,unsigned n){
-        if(a>=0x80075000 && a<0x80075330 && n==4)a-=0x80000000;
-        if(a>=0x80076000 && a<0x80076740 && n==4)a-=0x80000000;
-        if(a==0x12001000 && n==8){
-
-            ++csrReads;return video.csr();
-        }
-        if(n==4 && a>=0x10008000 && a<=0x1000a080 && (a&4095)<=128 && !(a&15))return channel[(a-0x10008000)>>12][(a&4095)>>4];
-        if(a==0x1000e010 && n==4)return dmaStat;
-        if(a==0x1000e020 && n==4)return dmaPriority;
-        if(a==0x10001010 && n==4)return mode;
-        if(a==0x10001810 && n==4){++timerReads;return 0;} // Test: timer 3 inactive
-        if(a>=0x70000000 && a<0x70004000){
-            require(n<=8 && a%n==0);
-            uint64_t tmp=0;std::memcpy(&tmp,scratch+(a-0x70000000),n);return tmp;
-        }
-        require(n<=8 && a%n==0 && a<=ram.size()-n);
-        uint64_t v=0;
-        std::memcpy(&v,&ram[a],n);
-        return v;
-    }
-    void merge(uint32_t a,uint64_t& r,unsigned op){
-        bool left=op==26 || op==44;
-        unsigned n=left?(a&7)+1:8-(a&7);
-        auto* bytes=reinterpret_cast<unsigned char*>(&r)+(left?8-n:0);
-        auto start=left?a&~7u:a;
-        require(start<=ram.size()-n);
-        if(op<44)std::memcpy(bytes,&ram[start],n);
-        else std::memcpy(&ram[start],bytes,n);
-    }
-    void store(uint32_t a,unsigned n,uint64_t v){
-        if(a==0x12001000 && n==8){
-            ++csrWrites;video.write(v);return;
-        }
-        if(a==0x12001010 && n==8){video.mask=v;return;}
-        if(n==4 && a>=0x10008000 && a<=0x1000a080 && (a&4095)<=128 && !(a&15)){
-            unsigned ch=(a-0x10008000)>>12,reg=(a&4095)>>4;
-            channel[ch][reg]=v;
-            if(!reg && (v&256)){
-                require(dmaCtrl&1);
-                bus.transfer(ch,channel[ch],ram,scratch);
-                dmaStat|=1u<<ch;
-                // Synchronous completion of the known upload helper.
-                if(ch<2 && scratch[0x206d+12*ch]==1)scratch[0x206d+12*ch]=0;
-            }
-            return;
-        }
-        if(n==4)switch(a){
-            case 0x10003810:case 0x10003c10: require(v==1);vifError[(a>>10)&1]=0;return;
-            case 0x10003820:case 0x10003c20: vifError[(a>>10)&1]=v;return;
-            case 0x10003000:require(v==1);gifMode=0;return;
-            case 0x10003010:gifMode=v;return;
-            case 0x1000e000:dmaCtrl=v;return;
-            case 0x1000e010:dmaStat=(dmaStat&~(v&65535))^(v&0xffff0000);return;
-            case 0x1000e020:dmaPriority=v;return;
-        }
-        if(a==0xb0001000 && n==4){count=v&65535;return;}
-        if(a==0xb0001010 && n==4){mode=v&0x3ff;return;}
-        if(a==0xb0001020 && n==4){compare=v&65535;return;}
-        if(a>=0x80075000 && a<0x80075330 && n==4)a-=0x80000000;
-        if(a>=0x80076000 && a<0x80076740 && n==4)a-=0x80000000;
-        if(a>=0x70000000 && a<0x70004000){
-            require(n<=8 && a%n==0);
-            std::memcpy(scratch+(a-0x70000000),&v,n);return;
-        }
-        require(a%n==0 && a<=ram.size()-n);
-        if(n==16) std::memset(&ram[a],0,16);
-        else std::memcpy(&ram[a],&v,n);
-    }
-};
-#include "blocks.inc"
+#include "../src/runtime/machine.hpp"
+extern "C" void block_1000230(State&);
+extern "C" void block_1000240(State&);
+void run_100011c(Machine&);
+void run_10001cc(Machine&);
+void run_100032c(Machine&);
+void run_1005848(Machine&);
+void run_1005668(Machine&);
+bool executeBlock(Machine&);
 #ifdef CORE_PASS
-#include "core.inc"
+bool executeCore(Machine&);
+bool executePaths(Machine&);
 #endif
 #include "flow.hpp"
 void testRanges(){
+    {
+        State v;
+        v.lo[1]=0x0004fffd0002ffffull;v.hi[1]=0x0008000700060005ull;
+        v.lo[2]=v.hi[2]=0x0002000200020002ull;
+        v.multiplyHalf(1,1,2,false);
+        require(v.lo[1]==0xfffffffafffffffeull && v.hi[1]==0x0000000e0000000aull);
+        require(v.special[1]==0x00000004fffffffeull && v.special[2]==0x000000100000000eull);
+        v.multiplyHalf(0,2,2,true);
+        require(!v.lo[0] && !v.hi[0] && v.special[1]==0x0000000800000002ull);
+        v.multiplyHalf(3,2,2,true);
+        require(v.lo[3]==0x0000000200000006ull && v.hi[3]==0x0000001600000012ull);
+    }
+    {
+        uint32_t flags=0;
+        require(eeDivide(0x3f800000,0x40000000,flags)==0x3f000000);
+        require(eeDivide(0x3f800000,0x40400000,flags)==0x3eaaaaaa);
+        require(eeMultiply(0x3fc00000,0x3f800001)==0x3fc00001);
+        require(eeMultiply(0xbfc00000,0x3f800001)==0xbfc00001);
+        require(eeMultiply(0x7fffffff,0x40000000)==0x7fffffff);
+        require(eeMultiply(0x80800000,0x3f000000)==0x80000000);
+        require(eeDivide(0x80800000,0x40000000,flags)==0x80000000);
+        require(eeDivide(0x7f800000,0x40000000,flags)==0x7f000000);
+        require(eeDivide(0xff800000,0x3f000000,flags)==0xffffffff);
+        require(eeDivide(0x3f800000,0x80000001,flags)==0xffffffff && flags==0x10020);
+        require(eeDivide(0,0,flags)==0x7fffffff && flags==0x20060);
+    }
     testFlow();
     Machine s;
-    std::ifstream elf("SCES_533.72",std::ios::binary);
+    // Multiply by an identity matrix with Ft and Fd aliased.
+    for(unsigned i=0;i<4;i++){
+        s.vf[i+28][i]=0x3f800000;
+        s.vf[1][i]=std::bit_cast<uint32_t>(float(i+2));
+    }
+    const auto source=s.vf[1];
+    for(unsigned i=0;i<4;i++)s.vuProduct(i+28,1,i,1,15,i!=0,i!=3);
+    require(s.vf[1]==source);
+    s.vuProduct(1,0,3,2,8,false,false);
+    require(s.vf[2][0]==source[0] && !s.vf[2][1]);
+    for(auto& reg:s.vf)reg={};
+    s.vuAcc={};
+    PalFile elf("SCES_533.72",std::ios::binary);
     elf.seekg(0x30680);
     require(bool(elf.read(reinterpret_cast<char*>(&s.ram[0x102f680]),0x14224)));
     auto left=s.ram[0x10438ff];
@@ -127,7 +71,7 @@ void testRanges(){
     run_100032c(s);
     require(s.pc==0x1016410 && s.lo[31]==0x1000360);
     for(auto offset:{4,16,28,40}) require(s.read(s.lo[29]+offset,4)==0x103ef78);
-    std::ifstream core("CORE.TT",std::ios::binary);
+    PalFile core("CORE.TT",std::ios::binary);
     uint64_t expected=0;
     require(bool(core.read(reinterpret_cast<char*>(&expected),8)));
     core.seekg(0);

@@ -6,21 +6,119 @@ set(ISO "${CMAKE_SOURCE_DIR}/Tourist Trophy TRRS.iso" CACHE FILEPATH "PAL disc")
 if(DEFINED ENV{TT_DISC})
   file(TO_CMAKE_PATH "$ENV{TT_DISC}" ISO)
 endif()
+file(WRITE "${CMAKE_BINARY_DIR}/disc-path.txt" "${ISO}")
 add_executable(lift src/recompiler/lift.cpp)
-add_custom_command(OUTPUT blocks.inc SCES_533.72 CORE.TT
- COMMAND "${SEVEN}" e -aoa "${ISO}" SCES_533.72 CORE.TT
+set(IRX SIO2MAN.IRX MTAPMAN.IRX MCMAN.IRX MCSERV.IRX PADMAN.IRX SIO2D.IRX DS2U_D.IRX DBCMAN.IRX LIBPDI.IRX LIBSD.IRX PDICDVD.IRX PDISPU2.IRX PDISTR.IRX PDIUSB.IRX USBD.IRX USTORAGE.IRX)
+list(TRANSFORM IRX PREPEND "IRX/" OUTPUT_VARIABLE IRX_PATHS)
+add_custom_command(OUTPUT blocks.inc SCES_533.72 CORE.TT IOPRP300.IMG ${IRX}
+ COMMAND "${SEVEN}" e -aoa "${ISO}" SCES_533.72 CORE.TT IOPRP300.IMG ${IRX_PATHS}
  COMMAND lift SCES_533.72 blocks.inc
  DEPENDS lift "${ISO}" VERBATIM)
-add_executable(probe tests/probe.cpp blocks.inc)
+add_library(elf_blocks OBJECT src/runtime/blocks.cpp blocks.inc)
+target_include_directories(elf_blocks PRIVATE "${CMAKE_BINARY_DIR}")
+add_executable(probe tests/probe.cpp $<TARGET_OBJECTS:elf_blocks>)
 target_include_directories(probe PRIVATE "${CMAKE_BINARY_DIR}")
 enable_testing()
+add_executable(unaligned_test tests/unaligned.cpp)
+add_test(NAME unaligned_memory COMMAND unaligned_test)
+add_executable(wait_test tests/wait_queue.cpp)
+add_test(NAME thread_wait_queue COMMAND wait_test)
+add_executable(keyboard_test tests/keyboard.cpp)
+add_test(NAME keyboard_input COMMAND keyboard_test)
+add_executable(card_test tests/card.cpp)
+target_include_directories(card_test PRIVATE src)
+add_test(NAME card_persistence COMMAND card_test)
 add_test(NAME pal_blocks COMMAND probe)
-set(PWSH "$ENV{SystemRoot}/System32/WindowsPowerShell/v1.0/powershell.exe")
+add_test(NAME iop_inventory COMMAND probe --iop-inventory)
+find_program(TT_POWERSHELL NAMES pwsh powershell NO_CACHE REQUIRED)
+set(PWSH "${TT_POWERSHELL}")
 set(INSPECT "${CMAKE_SOURCE_DIR}/InspectCore.ps1")
-add_custom_command(OUTPUT core.inc
+add_custom_command(OUTPUT core.inc core-local.bin
  COMMAND "${PWSH}" -NoProfile -File "${INSPECT}" -Build "${CMAKE_BINARY_DIR}" -Generate
- DEPENDS probe lift blocks.inc "${INSPECT}" VERBATIM)
-add_executable(coretest tests/probe.cpp core.inc)
+ DEPENDS lift blocks.inc "${INSPECT}" VERBATIM)
+add_custom_target(core_image DEPENDS core.inc core-local.bin)
+add_dependencies(core_image probe)
+add_executable(extend src/recompiler/paths.cpp)
+add_custom_command(OUTPUT catalog_ops.inc
+ COMMAND extend --instruction-test "${CMAKE_SOURCE_DIR}/tests/catalog_ops.txt" catalog_ops.inc
+ DEPENDS extend tests/catalog_ops.txt VERBATIM)
+add_custom_command(OUTPUT catalog_break.inc
+ COMMAND extend --instruction-test "${CMAKE_SOURCE_DIR}/tests/catalog_break.txt" catalog_break.inc
+ DEPENDS extend tests/catalog_break.txt VERBATIM)
+add_custom_command(OUTPUT catalog_eret.inc
+ COMMAND extend --instruction-test "${CMAKE_SOURCE_DIR}/tests/catalog_eret.txt" catalog_eret.inc
+ DEPENDS extend tests/catalog_eret.txt VERBATIM)
+add_executable(catalog_ops_test tests/catalog_ops.cpp catalog_ops.inc catalog_break.inc catalog_eret.inc)
+target_include_directories(catalog_ops_test PRIVATE "${CMAKE_BINARY_DIR}")
+add_test(NAME catalog_ops COMMAND catalog_ops_test)
+set(ROOTS "${CMAKE_SOURCE_DIR}/src/recompiler/core_paths.txt")
+add_custom_command(OUTPUT core_paths.inc
+ COMMAND extend core-local.bin core.inc "${ROOTS}" core_paths.inc
+ DEPENDS extend core-local.bin core.inc "${ROOTS}" VERBATIM)
+set(EXTRA_ROOTS "${CMAKE_SOURCE_DIR}/src/recompiler/core_extra.txt")
+add_custom_command(OUTPUT core_extra.inc
+ COMMAND extend core-local.bin core.inc "${EXTRA_ROOTS}" core_extra.inc core_paths.inc
+ DEPENDS extend core-local.bin core.inc core_paths.inc "${EXTRA_ROOTS}" VERBATIM)
+add_library(pal_core OBJECT src/runtime/core.cpp src/runtime/core_paths.cpp src/runtime/core_extra.cpp core.inc core_paths.inc core_extra.inc)
+add_executable(coretest tests/probe.cpp $<TARGET_OBJECTS:pal_core> $<TARGET_OBJECTS:elf_blocks>)
+add_test(NAME pal_services COMMAND coretest --pal-services)
+set(LIVE_ROOTS "${CMAKE_SOURCE_DIR}/src/recompiler/core_live.txt")
+add_custom_command(OUTPUT core_live.inc
+ COMMAND extend core-local.bin core.inc "${LIVE_ROOTS}" core_live.inc core_paths.inc core_extra.inc
+ DEPENDS extend core-local.bin core.inc core_paths.inc core_extra.inc "${LIVE_ROOTS}" VERBATIM)
+target_sources(pal_core PRIVATE src/runtime/core_live.cpp core_live.inc)
+set(MENU_ROOTS "${CMAKE_SOURCE_DIR}/src/recompiler/core_menu.txt")
+add_custom_command(OUTPUT core_menu.inc
+ COMMAND extend core-local.bin core.inc "${MENU_ROOTS}" core_menu.inc core_paths.inc core_extra.inc core_live.inc
+ DEPENDS extend core-local.bin core.inc core_paths.inc core_extra.inc core_live.inc "${MENU_ROOTS}" VERBATIM)
+target_sources(pal_core PRIVATE src/runtime/core_menu.cpp core_menu.inc)
+set(RACE_ROOTS "${CMAKE_SOURCE_DIR}/src/recompiler/core_race.txt")
+add_custom_command(OUTPUT core_race.inc
+ COMMAND extend core-local.bin core.inc "${RACE_ROOTS}" core_race.inc core_paths.inc core_extra.inc core_live.inc core_menu.inc
+ DEPENDS extend core-local.bin core.inc core_paths.inc core_extra.inc core_live.inc core_menu.inc "${RACE_ROOTS}" VERBATIM)
+target_sources(pal_core PRIVATE src/runtime/core_race.cpp core_race.inc)
+set(CATALOG_ROOTS "${CMAKE_SOURCE_DIR}/src/recompiler/core_catalog.txt")
+set(CATALOG_PRIOR core_paths.inc core_extra.inc core_live.inc core_menu.inc core_race.inc)
+set(CATALOG_UNITS)
+foreach(part RANGE 0 11)
+  list(APPEND CATALOG_UNITS "core_catalog.inc.${part}.cpp")
+endforeach()
+add_custom_command(OUTPUT core_catalog.inc ${CATALOG_UNITS}
+ COMMAND extend core-local.bin core.inc "${CATALOG_ROOTS}" core_catalog.inc ${CATALOG_PRIOR}
+ DEPENDS extend core-local.bin core.inc ${CATALOG_PRIOR} "${CATALOG_ROOTS}" VERBATIM)
+set_property(GLOBAL APPEND PROPERTY JOB_POOLS catalog_compile=2)
+add_library(pal_catalog OBJECT src/runtime/core_catalog.cpp core_catalog.inc ${CATALOG_UNITS})
+set_property(TARGET pal_catalog PROPERTY JOB_POOL_COMPILE catalog_compile)
+target_include_directories(pal_catalog PRIVATE "${CMAKE_BINARY_DIR}" "${CMAKE_SOURCE_DIR}/src/runtime")
+target_compile_definitions(pal_catalog PRIVATE CORE_PASS)
+if(CMAKE_CXX_COMPILER_ID STREQUAL "Clang")
+  target_compile_options(pal_catalog PRIVATE -O0 -ffp-contract=off)
+endif()
+target_sources(coretest PRIVATE $<TARGET_OBJECTS:pal_catalog>)
+# The race graph changes on every new route. Keep its existing indexed fallback
+# separate so an incremental discovery does not rebuild the stable index.
+set(PAL_INDEX "${CMAKE_SOURCE_DIR}/tools/IndexDispatch.ps1")
+add_custom_command(OUTPUT pal_dispatch.cpp
+ COMMAND "${PWSH}" -NoProfile -File "${PAL_INDEX}" pal_dispatch.cpp
+ DEPENDS "${PAL_INDEX}" core.inc core_paths.inc core_extra.inc core_live.inc core_menu.inc VERBATIM)
+target_sources(pal_core PRIVATE pal_dispatch.cpp)
+if(CMAKE_CXX_COMPILER_ID STREQUAL "Clang")
+  set_source_files_properties(src/runtime/core_race.cpp PROPERTIES COMPILE_OPTIONS "-O1;-ffp-contract=off")
+endif()
+add_dependencies(pal_core core_image)
+target_compile_definitions(pal_core PRIVATE CORE_PASS)
+target_include_directories(pal_core PRIVATE "${CMAKE_BINARY_DIR}")
+option(TT_FAST_TRACE "Reduce compile time for the incremental PAL block graph" OFF)
+option(TT_OPT_MENU "Optimize PAL menu blocks in the trace build" OFF)
+if(TT_FAST_TRACE AND CMAKE_CXX_COMPILER_ID STREQUAL "Clang")
+  if(TT_OPT_MENU)
+    set_source_files_properties(src/runtime/core_menu.cpp PROPERTIES COMPILE_OPTIONS "-O1;-ffp-contract=off")
+  else()
+    set_source_files_properties(src/runtime/core_menu.cpp PROPERTIES COMPILE_OPTIONS "-O0")
+  endif()
+  # This build runs on the compiler host. Keep EE arithmetic unchanged.
+  set_source_files_properties(src/triangle.cpp src/runtime/ipu.cpp PROPERTIES COMPILE_OPTIONS "-march=native;-ffp-contract=off")
+endif()
 target_compile_definitions(coretest PRIVATE CORE_PASS)
 target_include_directories(coretest PRIVATE "${CMAKE_BINARY_DIR}")
 add_test(NAME core_entry COMMAND "${PWSH}" -NoProfile -File "${INSPECT}" -Build "${CMAKE_BINARY_DIR}")
@@ -29,5 +127,32 @@ target_link_libraries(TTLauncher PRIVATE comdlg32)
 set_property(TARGET TTLauncher PROPERTY MSVC_RUNTIME_LIBRARY MultiThreaded)
 add_executable(video_test tests/video.cpp)
 add_test(NAME pal_video COMMAND video_test)
+add_executable(selector_mixer_test tests/selector_mixer.cpp)
+add_test(NAME selector_mixer COMMAND selector_mixer_test)
+set_tests_properties(selector_mixer PROPERTIES SKIP_RETURN_CODE 77)
 add_executable(graphics_test tests/graphics.cpp)
+add_library(pal_raster STATIC src/triangle.cpp src/gs_compute.cpp src/runtime/ipu.cpp src/runtime/gs_download.cpp src/frame_capture.cpp)
+add_executable(frame_replay tools/frame_replay.cpp)
+target_link_libraries(frame_replay PRIVATE pal_raster)
+foreach(target coretest probe graphics_test unaligned_test catalog_ops_test)
+  target_link_libraries(${target} pal_raster)
+endforeach()
 add_test(NAME graphics_dma COMMAND graphics_test)
+add_executable(ipu_test tests/ipu.cpp)
+target_link_libraries(ipu_test pal_raster)
+add_test(NAME ipu_setup COMMAND ipu_test)
+add_executable(notice src/notice.cpp)
+
+add_custom_command(OUTPUT notice.tex
+ COMMAND "${PWSH}" -NoProfile -File "${CMAKE_SOURCE_DIR}/Notice.ps1"
+ DEPENDS SCES_533.72 "${CMAKE_SOURCE_DIR}/Notice.ps1" VERBATIM)
+add_custom_target(texture DEPENDS notice.tex)
+add_dependencies(probe texture)
+add_test(NAME pal_notice COMMAND notice)
+
+add_executable(play_pal WIN32 src/play_pal.cpp tests/probe.cpp $<TARGET_OBJECTS:pal_core> $<TARGET_OBJECTS:elf_blocks>)
+target_sources(play_pal PRIVATE $<TARGET_OBJECTS:pal_catalog>)
+target_compile_definitions(play_pal PRIVATE CORE_PASS TT_DESKTOP)
+target_include_directories(play_pal PRIVATE "${CMAKE_BINARY_DIR}")
+target_link_libraries(play_pal PRIVATE pal_raster)
+set_target_properties(play_pal PROPERTIES OUTPUT_NAME "Tourist Trophy" RUNTIME_OUTPUT_DIRECTORY "${CMAKE_SOURCE_DIR}")
