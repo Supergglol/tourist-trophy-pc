@@ -16,7 +16,7 @@ Busca **Tourist-Trophy-PAL-Setup.exe** en [Releases](https://github.com/Superggl
 | Autoescuela | Plata en Novato 1 y 2. El ejecutable recargó ambas medallas y llegó a 33 km/h en Novato 3 con la Suzuki Skywave. Quedó en la vuelta 1/3. |
 | Garaje en español | El guion seleccionó los nueve iconos. Estado mostró dos vistas distintas. En el perfil de prueba se veía una plata y una moto. |
 | Modos | Aceleración, freno y giro analógico en Tsukuba. Rival, fracaso y reintento en Desafío. |
-| Arcade en español | Los guiones cargaron **38 combinaciones distintas de circuito y moto** en 30 circuitos con 20 motos de cinco grupos de cilindrada. En Hong Kong se observó movimiento y un choque contra la barrera. Falta verificar vueltas y carreras completas. |
+| Arcade en español | Los guiones cargaron **42 combinaciones distintas de circuito y moto** en 31 circuitos con 23 motos de cinco grupos de cilindrada. En Hong Kong se observó movimiento y un choque contra la barrera. Falta verificar vueltas y carreras completas. |
 | Mando y rendimiento | Pruebas de conducción mediante guion. XInput detectado, pendiente verificar conducción física completa. En pista se han medido unos 7–12 campos/s. Quedan fallos de imagen, vídeo y sonido. |
 
 ## Compilar y ejecutar

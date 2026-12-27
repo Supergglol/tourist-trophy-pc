@@ -1,5 +1,11 @@
 # Tourist Trophy PAL · estado local
 
+## Prueba pública y avances posteriores en español
+
+Publicado v0.2.0-preview.1 desde 38b929b. Instalador de fuentes, descarga pública HTTP 200 y SHA-256 329B6C9FC9FFDAB674290F296E7C9D99888C291AFAFA5DC6ACBCE973F2EE3ACC. El ejecutable de juego generado se queda en local.
+
+`./tools/Test-PalGarageMenus.ps1 -Pilotaje` abrió Forma de pilotaje hasta 1871. `./tools/Test-ArcadeRoutes.ps1 -Courses 1 -Bikes 8` confirma tt_new_fisco hasta 3236. `./tools/Test-PalBikeClassBatch.ps1 -ClassSteps 2,3,4 -BikeSteps 1 -Count 3` código 0, Yamaha RZV500R, Kawasaki GPZ900R y Zephyr 1100 en Tsukuba hasta 2755, 2800 y 2845. `./tools/Show-ArcadeCoverage.ps1` reúne 42 combinaciones, 31 pistas y 23 motos. Guiones sin vueltas ni mando físico. Siguiente lote con -BikeSteps 2. Novato 6 pendiente según el apartado siguiente.
+
 ## Instalador local y Arcade ES 30–32
 
 `./tools/Test-PalArcadeBatch.ps1 -Courses (30..32) -Bikes (5..7) -Count 3` terminó con código 0. Las tres rutas cargan tt_newyork hasta 4316, 4436 y 4556. 38 pares, 30 circuitos distintos y 20 motos. No continuar a ciegas con 33. Verificar posición 1 y Forma de pilotaje. Novato 6 sigue bloqueado. En ambos perfiles la lectura empieza en 01fde89c y su fin exclusivo 0274d55c excede la RAM. Conservar límites y buscar referencia de ejecución válida.

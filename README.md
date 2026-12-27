@@ -16,7 +16,7 @@ Open [Releases](https://github.com/Supergglol/tourist-trophy-pc/releases) and lo
 | Riding school | Silver in Novice 1 and 2. A scripted run reloaded both medals and rode the Suzuki Skywave in Novice 3. No third medal yet. |
 | Garage (Spanish) | The script selected all nine icons. Estado showed two distinct views. The test profile showed one silver medal and one bike. |
 | Riding | Scripted throttle, braking and analog steering at Tsukuba. Challenge mode reached an opponent, failure and retry. |
-| Arcade (Spanish) | Scripts loaded **38 distinct track and bike combinations** covering 30 circuits and 20 bikes across five displacement classes. The extended Hong Kong run showed movement and a barrier collision. Full laps and race finishes remain unverified. |
+| Arcade (Spanish) | Scripts loaded **42 distinct track and bike combinations** covering 31 circuits and 23 bikes across five displacement classes. The extended Hong Kong run showed movement and a barrier collision. Full laps and race finishes remain unverified. |
 | Controls and performance | XInput detected. Full physical riding remains unverified. Earlier track runs measured about 7–12 fields/s. Rendering, audio and video are incomplete. |
 
 ## Build locally
