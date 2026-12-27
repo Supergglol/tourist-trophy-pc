@@ -74,6 +74,24 @@ struct GraphicsBus {
     // PAL boot path only. Keep the two RGB surfaces separate from indexed texture memory.
     std::vector<uint32_t> rgb=std::vector<uint32_t>(2*640*512);
     uint64_t display[16]{},first=0,uv0=0;
+    // Split battle switches DISPFB2 to PSMCT16. These surfaces are
+    // rendered directly into swizzled GS memory, outside the RGB mirror.
+    const uint32_t* scanoutPixels(std::vector<uint32_t>& scratch) const{
+        const auto fb=display[9];
+        unsigned page=fb&511;
+        check(page==0 || page==160);
+        if(((fb>>15)&31)!=2)return rgb.data()+page/160*640*512;
+        unsigned stride=(fb>>9)&63,ox=(fb>>32)&2047,oy=(fb>>43)&2047;
+        check(stride==10 && !ox && !oy);
+        scratch.resize(640*512);
+        for(unsigned y=0;y<512;++y)for(unsigned x=0;x<640;++x){
+            auto a=byte16(page*32,stride,x,y);
+            unsigned p=vram[a]|unsigned(vram[a+1])<<8;
+            unsigned c=((p&31)<<19)|((p&0x3e0)<<6)|((p&0x7c00)>>7);
+            scratch[y*640+x]=0xff000000|c|((c>>5)&0x070707);
+        }
+        return scratch.data();
+    }
     bool paired=false;
     uint64_t light=0;
     unsigned sprites=0,flips=0,clearStrips=0;

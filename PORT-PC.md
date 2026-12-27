@@ -1,5 +1,17 @@
 # Tourist Trophy PAL para Windows x64
 
+## Instalador experimental
+
+Ejecuta `Tourist-Trophy-PAL-Setup.exe` en Windows x64 y selecciona tu ISO original PAL v1.00 de 3.173.777.408 bytes. El asistente comprueba el SHA-256 antes de preparar las fuentes. Solo acepta `3eef5d72ffb9a6f949a6b98949f50ddba2f4cbab89bd8798860d81dd64e9efd1`.
+
+Necesitas .NET Framework 4.8, Windows PowerShell 5.1 con permiso para ejecutar scripts locales y, si faltan herramientas, WinGet e Internet. Revisa la lista antes de escribir `SI`. Visual Studio con C++ y Windows SDK puede requerir varios GB, permisos de administrador y reinicio. Si la política del equipo impide ejecutar scripts, consulta con el administrador. No desactives la protección del equipo.
+
+Cada ejecución crea una instalación independiente en `%LOCALAPPDATA%\TT-PAL\<id>`. Cuando termine, el Explorador mostrará `game\src-local\Tourist Trophy.exe`. Conserva esa carpeta y tu ISO para jugar. Para volver a jugar abre el ejecutable generado, sin repetir el instalador. Las tarjetas y registros quedan en la carpeta de esa instalación. Haz copia de las partidas antes de cambiar de versión. Mantén en privado el ejecutable generado y los archivos de trabajo.
+
+El asistente y el port son experimentales. Novato 6 sigue bloqueado. Las pruebas automáticas de salida no acreditan vueltas completas. No compartas ISO, tarjetas ni registros con información personal al informar de problemas.
+
+## Ejecutable local
+
 Arrastra tu ISO PAL SCES-533.72 a Tourist Trophy.exe. Con doble clic busca Tourist Trophy TRRS.iso junto al ejecutable o usa TT_DISC si existe. Para elegir otro disco usa `--iso`. La validación SHA-256 puede tardar varios segundos antes de mostrar la ventana.
 
 Guarda el ejecutable en una carpeta con permiso de escritura. PAL-Logs contiene los diagnósticos. El programa lee los datos de la ISO y descomprime el arranque en memoria. No requiere instalar el entorno de compilación. Pruebas hechas en el PC de desarrollo.

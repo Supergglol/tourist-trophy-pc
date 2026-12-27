@@ -64,7 +64,9 @@ int WINAPI wWinMain(HINSTANCE,HINSTANCE,PWSTR args,int){
     const bool careerTest=live || probe || count>1 && !wcscmp(argv[1],L"--career-test");
     const bool sequence=careerTest || (count>1 && !wcscmp(argv[1],L"--route-test"));
     const bool bootTest=(sequence && !live) || (count>1 && !wcscmp(argv[1],L"--boot-test"));
-    const int fileArg=route?4:profile?3:(check || gpu || bootTest || live?2:1);
+    // Keep --iso alone as the picker, and also accept --iso <path>.
+    const bool explicitIso=count>2 && !wcscmp(argv[1],L"--iso");
+    const int fileArg=route?4:profile?3:(check || gpu || bootTest || live || explicitIso?2:1);
     _putenv_s("TT_CARD_PROFILE","");
     if(profile){
         bool valid=false;
@@ -123,7 +125,11 @@ int WINAPI wWinMain(HINSTANCE,HINSTANCE,PWSTR args,int){
     _putenv_s("TT_TIMINGS","1");
     auto logs=root/L"PAL-Logs";
     fs::create_directories(logs,ec);
-    if(ec || !SetCurrentDirectoryW(logs.c_str()))return 4;
+    if(ec || !SetCurrentDirectoryW(logs.c_str())){
+        if(!bootTest && !live && !route)
+            fail(L"No se pudo abrir PAL-Logs. Coloca el programa en una carpeta con permiso de escritura.");
+        return 4;
+    }
     if(careerTest && !fs::is_regular_file(L"PAL-slot1.ttmc",ec))return 4;
     auto lock=CreateFileW(L"pal-session.lock",GENERIC_WRITE,0,nullptr,OPEN_ALWAYS,
                           FILE_ATTRIBUTE_TEMPORARY|FILE_FLAG_DELETE_ON_CLOSE,nullptr);

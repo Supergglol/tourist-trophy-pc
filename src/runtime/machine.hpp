@@ -102,6 +102,25 @@ struct Machine : State {
     unsigned wired=0,tlb[48][4]{};
     unsigned timerReads=0,status=0x10001,errorPC=0;
     uint32_t epc{},cause{},badVAddr{},badPAddr{};
+    // Guest-visible indexed D-cache metadata. The native RAM mapping has
+    // no private dirty data lines: CPU and DMA share the same bytes.
+    uint32_t tagLo{},indexedTags[64][2]{};
+    void indexedCache(uint32_t address,unsigned op){
+        auto& tag=indexedTags[(address>>6)&63][address&1];
+        if(op==16){tagLo=tag;return;} // DXLTG
+        require(op==20 || op==22); // DXWBIN / DXIN
+        if(op==20)std::atomic_thread_fence(std::memory_order_seq_cst);
+        tag=0;
+    }
+    void breakFault(uint32_t at,bool delay){
+        pc=at;
+        if(!(status&2)){
+            epc=delay?at-4:at;
+            cause=(cause&0x7fffffffu)|(delay?0x80000000u:0);
+        }
+        cause=(cause&~0x7cu)|(9u<<2);
+        status|=2;
+    }
     uint32_t count=0,mode=0,compare=0;
     bool sifArmed=false;
     uint32_t commandBuffer=0;
@@ -254,7 +273,10 @@ struct Machine : State {
                         for(unsigned row=0;row<512;++row)
                             std::copy_n(first+640*(row/2),640,frame.begin()+640*row);
                         presentFrame(frame.data(),bus.flips);
-                    }else presentFrame(&*first,bus.flips);
+                    }else{
+                        static std::vector<uint32_t> scanout16;
+                        presentFrame(bus.scanoutPixels(scanout16),bus.flips);
+                    }
                 }
             }
             return;

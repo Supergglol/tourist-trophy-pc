@@ -1,6 +1,7 @@
 #include "../src/field_bmp.hpp"
 #include "../src/frame_capture.hpp"
 #include "../src/gs_compute.hpp"
+#include "../src/selector_hd.hpp"
 #include <chrono>
 #include <iostream>
 #include <memory>
@@ -14,6 +15,9 @@ static int replay(char** argv){
         in.read(reinterpret_cast<char*>(b.data()),b.size());
     };
     auto g=std::make_unique<GraphicsBus>();
+    palHD::enabled=std::getenv("TT_REPLAY_HD")!=nullptr;
+    palHD::owner=nullptr;
+    if(palHD::enabled)for(auto& page:palHD::pages)page.clear();
     unsigned id;
     read(id);GraphicsBus::check(id==frameCapture::magic);
     frameCapture::initial(*g,read);
@@ -45,7 +49,7 @@ static int replay(char** argv){
                 g->vif1IRQ=0;g->vif1Tail.clear();
                 g->vif(1,data);
             }
-        }else g->submitPath3(data);
+        }else {if(palHD::enabled)g->recordFrame(2,data);g->submitPath3(data);}
         if(profile){
             auto us=std::chrono::duration_cast<std::chrono::microseconds>(Clock::now()-packetStart).count();
             timing<<count<<" "<<us<<" "<<g->triangles-before<<" "<<n<<" "<<channel
@@ -72,8 +76,9 @@ static int replay(char** argv){
         }
         ++count;
     }
-    double ms=std::chrono::duration<double,std::milli>(Clock::now()-start).count();
     read(g->display);
+    if(palHD::enabled)g->recordFrame(3);
+    double ms=std::chrono::duration<double,std::milli>(Clock::now()-start).count();
     std::vector<uint32_t> rgb(g->rgb.size());
     std::vector<uint8_t> vram(g->vram.size());
     read(rgb);read(vram);
@@ -84,6 +89,31 @@ static int replay(char** argv){
                  <<" expected "<<unsigned(*diff.first)<<" actual "<<unsigned(*diff.second)<<"\n";
     }
     writeFieldBmp(g.get(),argv[2]);
+    if(palHD::enabled){
+        ++g->flips;
+        std::vector<uint32_t> pixels(palHD::width*palHD::height);
+        const bool direct=palHD::display(pixels.data(),g->flips);
+        --g->flips;
+        const bool field=(g->display[2]&3)==3 && ((g->display[10]>>44)&2047)==511 &&
+                         (g->gs[0x40]>>48&2047)==255;
+        if(!direct){
+            std::vector<uint32_t> scanout16;
+            const auto src=g->scanoutPixels(scanout16);
+            if(field){
+                std::vector<uint32_t> progressive(640*512);
+                palHD::reconstruct(src,progressive.data(),640);
+                palHD::scale(progressive.data(),pixels.data(),512);
+            }else palHD::render(src,pixels.data(),false);
+        }
+        palHD::finish(pixels.data());
+        std::ofstream out(std::string(argv[2])+".1080.bmp",std::ios::binary);
+        out.exceptions(std::ios::badbit|std::ios::failbit);
+        uint32_t size=uint32_t(pixels.size()*4);
+        uint32_t header[]={54+size,0,54,40,palHD::width,uint32_t(-palHD::height),0x200001,0,size,0,0,0,0};
+        out.write("BM",2).write(reinterpret_cast<char*>(header),sizeof header)
+           .write(reinterpret_cast<char*>(pixels.data()),size);
+        std::cout<<"1080p direct "<<direct<<" field "<<field<<" ";
+    }
     auto gpu=gsCompute::counters;
     std::cout<<"flip "<<g->flips+1<<" packets "<<count<<" triangles "<<g->triangles
              <<" gpu_triangles "<<gpu.triangles<<" gpu_passes "<<gpu.completed<<" gpu_failures "<<gpu.failed

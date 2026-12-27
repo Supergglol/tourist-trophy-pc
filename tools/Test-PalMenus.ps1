@@ -7,10 +7,12 @@ param(
     [switch]$Card,[switch]$ResumeCard,[switch]$SeparateProfiles,
     [string]$CardCopy,
     [switch]$StaticOnly,
-    [ValidateRange(0,9999)][int]$PauseField=0
+    [ValidateRange(0,9999)][int]$PauseField=0,
+    [ref]$RunPrefix,
+    [ValidatePattern('^\d+=\d+(:\d+(:-?\d+)?)?(,\d+=\d+(:\d+(:-?\d+)?)?)*$')][string]$TapsP2
 )
 $ErrorActionPreference='Stop'
-foreach($tap in $Taps.Split(',')){
+foreach($tap in @($Taps,$TapsP2) -split ',' | Where-Object {$_}){
     $axis=[int](($tap -split '[=:]')[3])
     if($axis -lt -32768 -or $axis -gt 32767){throw 'Eje fuera de rango'}
 }
@@ -21,8 +23,9 @@ $regions=@{en='GB';fr='FR';de='DE';it='IT';es='ES'}
 foreach($shot in $Shots){if($shot -lt 1 -or $shot -ge $Limit){throw "Captura fuera de rango $shot"}}
 foreach($language in $Languages){
     if(Get-Process coretest,'Tourist Trophy' -ErrorAction Ignore){throw 'Juego en uso'}
-    & (Join-Path $root 'dev.ps1') build
+    & (Join-Path $root 'dev.ps1') core-only
     $prefix=Join-Path $build "menu-$language-$([guid]::NewGuid())"
+    if($RunPrefix){$RunPrefix.Value=$prefix}
     $cardDir=$null
     if($CardCopy){
         if(!$ResumeCard -or $SeparateProfiles){throw 'CardCopy requiere ResumeCard sin SeparateProfiles'}
@@ -33,6 +36,7 @@ foreach($language in $Languages){
     $settings=@{
         TT_TEST_CARD_DIR=$cardDir
         TT_LANGUAGE=$language; TT_MENU_TAPS=$Taps; TT_TEST_FLIPS="$Limit"
+        TT_MENU_TAPS_P2=if($TapsP2){$TapsP2}else{$null}
         TT_PAUSE_FIELD=if($PauseField){"$PauseField"}else{$null}
         TT_CARD=if($Card -or $ResumeCard){'1'}else{$null}
         TT_CARD_PROFILE=if($SeparateProfiles){$language}else{$null}

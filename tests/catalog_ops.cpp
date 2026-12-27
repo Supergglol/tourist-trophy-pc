@@ -25,7 +25,14 @@ int main(){
         return 1;
     } catch(const std::runtime_error& e) {
         require(m.pc==4 && m.lo[2]==7 && std::string(e.what())=="EE BREAK code=1 pc=0x4");
+        require(m.status==3 && m.epc==0x80123450 && m.cause==36);
     }
+    m.status=0x10001; m.cause=0x80000400;
+    m.breakFault(0x104,true);
+    require(m.status==0x10003 && m.epc==0x100 && m.cause==0x80000424);
+    m.status&=~2u;
+    m.breakFault(0x200,false);
+    require(m.epc==0x200 && m.cause==0x424);
     m.lo[2]=0x100;
     m.lo[5]=0xfeedabcd01234567ull;
     m.lo[6]=0x80000000;

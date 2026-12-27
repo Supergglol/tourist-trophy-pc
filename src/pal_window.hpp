@@ -67,6 +67,7 @@ static void showPal(const uint32_t* pixels,unsigned number){
     palHD::enabled=true;
     if(!palHD::display(scanout.data(),number))palHD::render(pixels,scanout.data(),doubled);
     else if(number==420 || number==170)std::cerr<<"HD GS 1440x1080 flip "<<number<<std::endl;
+    palHD::finish(scanout.data());
     if(number>126 && (interactivePal || std::getenv("TT_PRESENT"))){
         presenting=true;
         presenter.submit(palWindow,scanout,!interactivePal && number>127 && number!=347 && !immediatePadFrame,!interactivePal);

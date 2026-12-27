@@ -1,7 +1,7 @@
 #requires -Version 7.0
 param(
  [Parameter(Mandatory,Position=0)]
- [ValidateSet('setup','build','run','test','test-fast','diagnose','benchmark','compare','package','replay','capture')]
+ [ValidateSet('setup','build','core-only','run','test','test-fast','diagnose','benchmark','compare','package','replay','capture')]
  [string]$Action,
  [string]$Capture,
  [string]$Trace='build/menu-live-fixed.log',[string]$Baseline='build/menu-live-fixed.log',
@@ -15,6 +15,10 @@ function Invoke-DevBuild {
     $clock=[Diagnostics.Stopwatch]::StartNew()
     $line='cmake --build build'
     $targets=@()
+    if ($Action -eq 'core-only') {
+        $line+=' --target coretest'
+        $targets=@('coretest')
+    }
     if ($Action -eq 'replay') {
         $line+=' --target frame_replay'
         $targets=@('frame_replay')

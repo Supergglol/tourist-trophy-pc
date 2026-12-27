@@ -71,8 +71,7 @@ int main(int argc, char** argv) try {
     set<unsigned> known{0x467d68,0x467df8,0x483a48,0x4df2b8,0x4f9bec,0x4f9da0,0x5030b0,0x4fe7b0,0x4fe8f0};
     // The cold catalog is dispatched after the explicit session services.
     // Compile originals there for direct comparison, never in the hot index.
-    if(catalog)for(unsigned pc:{0x467d68u,0x467df8u,0x483a48u,0x4df2b8u,0x4f9becu,0x4f9da0u,0x5030b0u})
-        known.erase(pc);
+    if(catalog)known.clear();
     string line;
     auto loadExisting=[&](const char* path){
 

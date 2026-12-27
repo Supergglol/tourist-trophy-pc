@@ -1,5 +1,11 @@
 # Tourist Trophy PAL · estado local
 
+## Instalador local y Arcade ES 30–32
+
+`./tools/Test-PalArcadeBatch.ps1 -Courses (30..32) -Bikes (5..7) -Count 3` terminó con código 0. Las tres rutas cargan tt_newyork hasta 4316, 4436 y 4556. 38 pares, 30 circuitos distintos y 20 motos. No continuar a ciegas con 33. Verificar posición 1 y Forma de pilotaje. Novato 6 sigue bloqueado. En ambos perfiles la lectura empieza en 01fde89c y su fin exclusivo 0274d55c excede la RAM. Conservar límites y buscar referencia de ejecución válida.
+
+`./tools/Package-PalSetup.ps1` produce el instalador de fuentes. Probado con `--plan` y la ISO PAL. Rechaza un archivo pequeño con código 2. La primera compilación nueva falló porque InspectCore intentaba iniciar probe antes de construirse. CMake ahora declara la dependencia explícita. Repetición con las fuentes del paquete y `./tools/Build-PalLocal.ps1 -Iso <ruta> -Destination <destino nuevo> -Jobs 4` completó 46/46. Ejecutable local aislado con `--check` y `--boot-test` código 0. No se verificó la instalación de herramientas en Windows limpio. Publicar solo instalador y fuentes, sin juego ni capturas.
+
 ## 27/12/2026 · Lotes de excepciones, servicios y recarga de Novato 3
 
 Tourist Trophy.exe local SHA256 F74E91C4B73BE1718AA3781E1ADFCFFB345A83865FCC89C1875A5D9316B1BCE3. Antes de compilar se comprobó coretest. Comandos usados en los lotes

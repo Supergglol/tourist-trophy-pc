@@ -2,6 +2,7 @@
 template<class Read>
 void emitRange(ostream& o, Read read, unsigned start, unsigned end, bool fallthrough=false) {
     auto reg=[](unsigned i){return "s.lo["+to_string(i)+"]";};
+    unsigned branchPC=0;
     auto emit=[&](unsigned w){
         unsigned op=w>>26, a=w>>21&31,b=w>>16&31,d=w>>11&31,k=w&65535;
         string x=reg(a), y=reg(b), z=reg(d), u=to_string(k);
@@ -90,7 +91,10 @@ void emitRange(ostream& o, Read read, unsigned start, unsigned end, bool fallthr
         if(op==57){o<<"s.store("<<addr<<",4,s.fp["<<b<<"]);\n";return;}
         if(w==0x4844e000){o<<"s.lo[4]=s.vuReset;\n";return;}
         if(w==0x48c4e000){o<<"s.vuReset=s.lo[4];\n";return;}
-        if(w==0x1cd){o<<"throw std::runtime_error(\"EE break\");\n";return;}
+        if((w&0xfc00003f)==13){
+            o<<"{s.breakFault("<<branchPC+4<<",true);throw std::runtime_error(\"EE BREAK delay code="
+             <<(w>>6)<<" pc=0x"<<hex<<branchPC+4<<dec<<"\");}\n";return;
+        }
         if(!op && (w&63)==26){
             o<<"{int64_t a=int32_t("<<x<<"),b=int32_t("<<y<<");require(b!=0);s.special[0]=sx(a%b);s.special[1]=sx(a/b);}\n";return;
         }
@@ -199,12 +203,22 @@ void emitRange(ostream& o, Read read, unsigned start, unsigned end, bool fallthr
     };
     o<<"__declspec(noinline) void run_"<<hex<<start<<dec<<"(Machine& s){\n";
     for(unsigned pc=start;pc<=end;pc+=4){
+        branchPC=pc;
         unsigned w=read(pc), op=w>>26;
         o<<"L"<<pc<<": {\n";
         if((w&0xfc00003f)==13){
             // No console exception handler is installed. Preserve the fault PC
             // and stop before the next word (often a library import ID).
-            o<<"s.pc="<<dec<<pc<<";throw std::runtime_error(\"EE BREAK code="<<(w>>6)
+            // A linked import replaces BREAK with J. Only accept that exact
+            // form with the original ADDIU zero,zero,id delay instruction.
+            if(w==0x4d && ((pc>=0x4de070 && pc<0x4de2f0) || (pc>=0x511fa0 && pc<0x512000))){
+                const unsigned slot=read(pc+4);
+                check(slot>>16==0x2400);
+                o<<"auto link=uint32_t(s.read("<<pc<<",4));"
+                   "if((link>>26)==2 && s.read("<<pc+4<<",4)=="<<slot<<"u){"
+                   "s.pc=(link&0x3ffffffu)<<2;return;}\n";
+            }
+            o<<"s.breakFault("<<dec<<pc<<",false);throw std::runtime_error(\"EE BREAK code="<<(w>>6)
              <<" pc=0x"<<hex<<pc<<dec<<"\");\n";
         }else if(w==0x42000018){
             check(pc==end);

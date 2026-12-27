@@ -4,6 +4,58 @@
 #include <memory>
 #include <fstream>
 int main() try {
+    {
+        auto g=std::make_unique<GraphicsBus>();
+        std::vector<uint32_t> scan;
+        g->display[9]=0x114a0;
+        unsigned start=160*8192;
+        // First column, next page, next block row, last page.
+        auto write=[&](unsigned pos,uint16_t value){
+            std::memcpy(g->vram.data()+start+pos,&value,2);
+        };
+        write(0,0x801f);write(8192,0x03e0);
+        write(10*8192,0x7c00);write(80*8192-2,0x7fff);
+        auto rgb=g->scanoutPixels(scan);
+        if(rgb[0]!=0xffff0000 || rgb[64]!=0xff00ff00 ||
+           rgb[64*640]!=0xff0000ff || rgb[640*512-1]!=0xffffffff)return 31;
+        g->display[9]=0x11400;
+        if(g->scanoutPixels(scan)[0]!=0xff000000)return 32;
+        g->display[9]=0x94a0;
+        if(g->scanoutPixels(scan)!=g->rgb.data()+640*512)return 33;
+    }
+    // PSMT4 HUD on PSMCT24. Preserve the road under transparent texels,
+    // blend the glyph edge once and retain the high byte in local memory.
+    for(bool alphaTest:{false,true}){
+        auto hud=std::make_unique<GraphicsBus>();
+        auto& r=hud->gs;
+        r[0]=alphaTest?0x116:0x156;
+        r[1]=0x80808080;
+        r[6]=0x2000ull|(2ull<<14)|(20ull<<20)|(7ull<<26)|(7ull<<30)|
+             (1ull<<34)|(0x3000ull<<37);
+        r[0x40]=0xff0000027f0000ull;
+        r[0x42]=0x44;
+        r[0x47]=alphaTest?0x3000f:0x30000;
+        r[0x4c]=0x10a0000;
+        r[0x4e]=0x100000050ull;
+        for(unsigned x=0;x<3;++x){
+            auto n=hud->nibble4(0x2000,2,x,0);
+            hud->vram.at(n/2)|=uint8_t(x<<((n&1)*4));
+            auto pal=hud->byte32(0x3000,1,x,0);
+            hud->vram.at(pal)=200;
+            hud->vram.at(pal+3)=uint8_t(x*64);
+            hud->rgb[x]=0x281428;
+            auto p=hud->byte32(0,10,x,0);
+            hud->vram.at(p)=40;hud->vram.at(p+1)=20;
+            hud->vram.at(p+2)=40;hud->vram.at(p+3)=0x93;
+        }
+        hud->vertex(0,false);
+        r[3]=0x100030;
+        hud->vertex(0x100030,true);
+        GraphicsBus::check(hud->rgb[0]==0x281428 && hud->rgb[2]==0xc80000);
+        GraphicsBus::check(hud->rgb[1]==(alphaTest?0xc80000:0x780a14));
+        auto p=hud->byte32(0,10,1,0);
+        GraphicsBus::check(hud->vram[p]==(alphaTest?200:120) && hud->vram[p+3]==0x93);
+    }
     for(unsigned layout:{2u,10u}){
         bool seen[4096]{};
         for(unsigned y=0;y<64;y++)for(unsigned x=0;x<64;x++){

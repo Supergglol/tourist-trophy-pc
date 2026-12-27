@@ -2,6 +2,7 @@
 from InventoryPal import build, units
 import collections
 import re
+import struct
 
 data = (build/'core-local.bin').read_bytes()
 words = memoryview(data)[308:308+0x47bf6c].cast('I')
@@ -23,6 +24,17 @@ for path in files:
             if i+1 < len(words):
                 marked[i+1] = 1
 counts = collections.Counter()
+ordinals = set()
+for descriptor in range(0x5e0c80,0x5e0d00,32):
+    offset = 4703980+descriptor-0x57c600
+    signature,begin,end = struct.unpack_from('<8s16xII',data,offset)
+    if signature!=b'ErXsTuB\0' or not 0x100000<=begin<end<=0x57bf6c or (end-begin)%8:
+        raise SystemExit('Unexpected PAL import directory')
+    for pc in range(begin,end-8,8):
+        i = (pc-0x100000)//4
+        if words[i]!=0x4d or words[i+1]>>16!=0x2400:
+            raise SystemExit(f'Unexpected PAL import at {pc:x}')
+        ordinals.add(i+1)
 with (build/'pal-unmarked.tsv').open('w',encoding='ascii') as out:
     print('pc','word','category',sep='\t',file=out)
     for i,w in enumerate(words):
@@ -30,8 +42,8 @@ with (build/'pal-unmarked.tsv').open('w',encoding='ascii') as out:
             continue
         pc = 0x100000+4*i
         category = 'unclassified'
-        if (0x4de070<=pc<0x4de2f0 or 0x511fa0<=pc<0x512000) and words[i-1]==0x4d and w>>16==0x2400:
-            category = 'post-break-id'
+        if i in ordinals and marked[i-1]:
+            category = 'import-ordinal'
         elif 0x4fe7b0<=pc<0x4fe854 or 0x4fe8f0<=pc<0x4fe994:
             category = 'cache-sweep'
         counts[category]+=1

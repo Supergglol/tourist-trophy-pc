@@ -134,10 +134,75 @@ int runPalDesktop(bool bootTest){
 #else
 #ifdef CORE_PASS
 #include "pal_services.hpp"
+static int replayLesson(const char* path){
+    auto m=std::make_unique<Machine>();
+    auto session=std::make_unique<Session>();
+    std::ifstream in(path,std::ios::binary);
+    in.exceptions(std::ios::badbit|std::ios::failbit);
+    char magic[4];
+    in.read(magic,4);
+    require(!std::memcmp(magic,"TTN1",4));
+    in.read(reinterpret_cast<char*>(&session->argv),sizeof session->argv);
+    in.read(reinterpret_cast<char*>(static_cast<State*>(m.get())),sizeof(State));
+    in.read(reinterpret_cast<char*>(m->scratch),sizeof m->scratch);
+    in.read(reinterpret_cast<char*>(m->ram.data()),m->ram.size());
+    require(session->argv && m->pc==0x1081bc && in.peek()==EOF);
+    // The loader holds a relative offset and payload length at s1.
+    // Report the first out-of-payload read before the later memcpy fault.
+    const unsigned header=uint32_t(m->lo[17]);
+    require(header<=m->ram.size()-8);
+    const auto offset=m->read(header,4),size=m->read(header+4,4);
+    require(offset<=m->ram.size()-header && size<=m->ram.size()-header-offset);
+    const auto begin=header+offset,end=begin+size;
+    bool reported=false;
+    try{
+        for(unsigned i=0;i<10000000;++i){
+            if(m->pc==0x1081c4 || m->pc==0x275490 || m->pc==0x284dd8 || m->pc==0x1f1f48){
+                // Track the record count through each caller, independently
+                // of the later copy. Do not modify guest state on mismatch.
+                require(size>=0x1a28);
+                const auto count=m->read(begin+0x1a24,4);
+                std::cout<<"Lesson PC "<<std::hex<<m->pc<<std::dec
+                         <<" bytes "<<size<<" count "<<count
+                         <<" max fixed "<<(size-0x1a28)/0x4994<<"\n";
+            }
+            if(!reported && (m->pc==0x1f2030 || m->pc==0x1f18a0)){
+                const auto source=uint32_t(m->lo[5]);
+                const bool fixed=m->pc==0x1f2030;
+                const auto remaining=source>=begin && source<=end ? end-source : 0;
+                const auto needed=fixed?0x4994ull:remaining<8?8ull:m->read(source+4,4);
+                if(remaining<needed){
+                    reported=true;
+                    std::cerr<<"Lesson record outside payload PC "<<std::hex<<m->pc
+                             <<" source "<<source<<" end "<<end<<std::dec
+                             <<" available "<<remaining<<" required "<<needed<<"\n";
+                }
+            }
+            if(m->pc==0x284e04){
+                if(reported)return 1;
+                std::cout<<"Lesson records copied in "<<i<<" steps\n";
+                return 0;
+            }
+            if(!session->advance(*m))break;
+        }
+    }catch(const std::exception& e){
+        std::cerr<<e.what()<<"\n";
+    }
+    std::cerr<<"Lesson halted PC "<<std::hex<<m->pc<<" RA "<<m->lo[31]
+             <<" steps "<<std::dec<<session->steps<<"\n";
+    return 1;
+}
 #endif
 int main(int argc,char** argv){
 #ifdef CORE_PASS
-    if(argc==2 && !std::strcmp(argv[1],"--pal-services"))return checkPalServices();
+    if(argc==3 && !std::strcmp(argv[1],"--lesson-replay")){
+        try { return replayLesson(argv[2]); }
+        catch(const std::exception& e){std::cerr<<e.what()<<std::endl;return 1;}
+    }
+    if(argc==2 && !std::strcmp(argv[1],"--pal-services")){
+        try { return checkPalServices(); }
+        catch(const std::exception& e){std::cerr<<e.what()<<std::endl;return 1;}
+    }
 #endif
     std::atexit(selectorAudio::close);
     padSequence=argc==2 && (std::strcmp(argv[1],"--live-test")==0 || std::strcmp(argv[1],"--stream")==0)

@@ -50,6 +50,25 @@ def main():
         return struct.unpack_from('<I', data, pc - 0x100000 + 308)[0]
     def valid(pc):
         return 0x100000 <= pc < 0x57bf6c and not pc % 4
+    # Each ErXsTuB descriptor gives a library, version and half-open
+    # interval of import pairs. The final zero pair is a terminator.
+    imports = {}
+    def data_offset(addr):
+        if not 0x57c600 <= addr < 0x57c600+0xa2d7c:
+            raise SystemExit('Import pointer outside PAL data')
+        return 4703980+addr-0x57c600
+    for desc in range(0x5e0c80,0x5e0d00,32):
+        sig,_,name,version,begin,end = struct.unpack_from('<8sQ4I',data,data_offset(desc))
+        if sig!=b'ErXsTuB\0' or not valid(begin) or not valid(end) or not 8<=end-begin<=4096 or (end-begin)%8:
+            raise SystemExit(f'Invalid import descriptor {desc:x}')
+        start = data_offset(name)
+        library = data[start:data.index(b'\0',start,start+32)].decode('ascii')
+        if not library.isalnum() or word(end-8) or word(end-4):
+            raise SystemExit(f'Invalid import terminator {desc:x}')
+        for pc in range(begin,end-8,8):
+            if pc in imports or word(pc)!=0x4d or word(pc+4)>>16!=0x2400:
+                raise SystemExit(f'Invalid import pair {pc:x}')
+            imports[pc]=(library,version,word(pc+4)&65535)
     known = set()
     for name in units:
         block = pcs(build / (name + '.inc'))
@@ -175,8 +194,7 @@ def main():
             4ffcc4 4ffccc 4ffcd4 509fc0 50a0c0 50a100 50a200 50a2fc
             4de308 4ffbe4
         """.split())
-        roots.update(pc for pc in (*range(0x4de070,0x4de2f0,8),*range(0x511fa0,0x512000,8))
-                     if word(pc)==0x4d and word(pc+4)>>16==0x2400)
+        roots.update(imports)
     if args.seed:
         content = '# CORE SHA256 ' + digest + '\n' + ''.join(f'{pc:x}\n' for pc in sorted(roots-known))
         if not manifest.exists() or manifest.read_text() != content:
@@ -218,8 +236,33 @@ def main():
             counts[status] += 1
             print(f'{pc:06x}',f'{end:06x}' if end else '-',code,tag,status,sep='\t',file=out)
     print('pending',dict(counts))
-    print('host services with catalog copies',len(services & catalog),'of',len(services))
-    # Keep translated BREAK stops visible even though they now have labels.
+    print('reserved entries with catalog copies',len(services & catalog),'of',len(services))
+    # Kernel routines are copied from CORE's data segment. Their J/JAL
+    # targets must use the runtime PC, not the address of the source bytes.
+    copies = []
+    for pc in (0x507430,0x5077f8,0x509c18):
+        seq = [word(pc+4*i) for i in range(6)]
+        if (seq[:2] != [0x3c05005a,0x3c048007] or
+                seq[4]>>26 != 3):
+            raise SystemExit(f'Unexpected PAL copy setup at {pc:x}')
+        def immediate(prefix):
+            values = [v&65535 for v in seq if v>>16 == prefix]
+            if len(values)!=1:
+                raise SystemExit(f'Invalid copy argument at {pc:x}')
+            return values[0]
+        source = 0x5a0000+immediate(0x24a5)
+        dest = 0x80070000+immediate(0x3484)
+        size = immediate(0x2406)
+        copies.append((source,source+size,dest,pc+16))
+    with (build/'catalog-relocations.tsv').open('w',encoding='ascii') as out:
+        print('source','runtime','copy_call','status',sep='\t',file=out)
+        for pc in sorted(detected-functions):
+            last = db.execute("SELECT last FROM functions WHERE image='core' AND addr=?", (pc,)).fetchone()[0]
+            for start,limit,dest,call in copies:
+                if start<=pc<=last<limit:
+                    print(f'{pc:06x}',f'{dest+pc-start:08x}',f'{call:06x}','candidate',sep='\t',file=out)
+                    break
+    # Keep BREAK visible even if a runtime link may replace it.
     stops = sorted(pc for pc in known if valid(pc) and word(pc)&0xfc00003f==13)
     callers = collections.defaultdict(set)
     for src,dst in db.execute("SELECT src,dst FROM refs WHERE image='core' AND kind='UNCONDITIONAL_CALL'"):
@@ -231,7 +274,12 @@ def main():
             sites = sorted(callers[pc])
             print(f'{pc:06x}',word(pc)>>6,f'{word(pc+4):08x}',len(sites),
                   ','.join(f'{a:06x}' for a in sites),sep='\t',file=out)
-    print('BREAK entries (stop only)',len(stops))
+    print('BREAK entries before runtime linking',len(stops))
+    with (build/'catalog-imports.tsv').open('w',encoding='ascii') as out:
+        print('library','version','ordinal','pc','direct_calls',sep='\t',file=out)
+        for pc,(library,version,ordinal) in sorted(imports.items()):
+            print(library,f'{version:04x}',ordinal,f'{pc:06x}',len(callers[pc]),sep='\t',file=out)
+    print('import pairs',dict(collections.Counter(v[0] for v in imports.values())))
     print('BREAK with JAL',sum(bool(callers[pc]) for pc in stops),
           'sites',sum(len(callers[pc]) for pc in stops))
 

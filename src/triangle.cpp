@@ -181,7 +181,10 @@ void GraphicsBus::vertex(uint64_t xy,bool kick){
         const unsigned pitch=frame>>16&63;
         const bool display24=(frame>>24&63)==1 && pitch==10 && (page==0 || page==160);
         const bool simpleFill=(frame>>24&63)<=1 && gs[0]==6 && (gs[0x47]==0x30000 || (!display24 && !gs[0x47]));
-        if(((gs[0]&0x17)==0x16 && (!(gs[0]&256) || (tex>>20&63)!=20 || (tex>>14&1) || pitch!=10 || (page!=0 && page!=160))) ||
+        // The opaque PSMT4 copy below cannot perform GS alpha tests or
+        // blending. Keep the HUD on the full fragment path for those draws.
+        const bool composite4=(gs[0]&64) || (gs[0x47]&1);
+        if(((gs[0]&0x17)==0x16 && (composite4 || !(gs[0]&256) || (tex>>20&63)!=20 || (tex>>14&1) || pitch!=10 || (page!=0 && page!=160))) ||
            ((gs[0]&0x17)==6 && (!display24 || (frame>>32&0xffffff)!=0xffffff) && !simpleFill)){
             // Textured screen copy: XY and UV vary independently across the rectangle.
             auto corner=[&](bool right,bool bottom){
@@ -507,6 +510,15 @@ void GraphicsBus::triangle(Vertex a,Vertex b,Vertex c){
         // reuses the same page row every 32 lines. Keep these draws serial.
         const bool alphaPlane=!psm && (frame>>32)==0x00ffffff;
         const bool local=alphaPlane || ((!psm || local24 || local16 || depthTarget) && pitch);
+        const bool sceneGeometry=page==240 && pitch==10 && !psm && (zbuf&511)==80 && !alphaPlane && !(gs[0]&256);
+        const bool overlay=!local && (gs[0]&16) && ((gs[6]>>20&63)==19 || (gs[6]>>20&63)==20);
+        if(sceneGeometry && palHD::enabled)++palHD::sceneDraws;
+        if((palHD::sampleX || palHD::sampleY) && (sceneGeometry || overlay)){
+            for(auto pt:{&p,&q,&r}){
+                pt->x-=palHD::sampleX;
+                pt->y-=palHD::sampleY;
+            }
+        }
         check(local || ((page==0 || page==160) && pitch==10 && (frame>>24&63)==1));
         check(!(gs[0]&~0x1ffull) && (!(test&0x4000) || local));
         const unsigned blend=gs[0]&64?unsigned(gs[0x42]&255):0;
@@ -1270,14 +1282,19 @@ void GraphicsBus::vif(unsigned ch,Bytes b){
                         // XITOP 10h branches to 302h then returns through 16h.
                         // Positions are signed integers, ST is signed 12-bit
                         // fixed point and the packed vertex colour is retained.
-                        if(program==0x10){prep=6;program=0;}
+                        // 12h/14h call the same 332h/347h morph routines as
+                        // 1fh/21h, then return to 16h without the lighting pass.
+                        if(program==0x10 || program==0x12 || program==0x14){
+                            prep=0x16-program;program=0;
+                        }
                         for(unsigned base:{0x23u,0x52u,0x83u,0xb6u,0xf1u,0x12cu,0x169u,0x195u,0x1d4u,0x215u,0x259u,0x2a1u,0x2c1u}){
                             if(program && itop<base && base-itop<=10 && !((base-itop)&1)){
                                 prep=base-itop;program=base;break;
                             }
                         }
                         unsigned squares=program==0x23?2:program==0x52?3:program==0x83?4:0;
-                        if(program && !squares && program!=0x169 && program!=0x195 && program!=0x1d4 && program!=0x215 && program!=0x259 && program!=0x2a1 && program!=0x2c1 && program!=0x2df)
+                        const unsigned specSquares=program==0xb6?2:program==0xf1?3:program==0x12c?4:0;
+                        if(program && !squares && !specSquares && program!=0x169 && program!=0x195 && program!=0x1d4 && program!=0x215 && program!=0x259 && program!=0x2a1 && program!=0x2c1 && program!=0x2df)
                             throw std::runtime_error("VU1 material "+std::to_string(itop));
                         // CourseRoot: XITOP selects the planar ST generator.
                         // 2c1 writes XY at +64 and FTOI0 colour at +128.
@@ -1433,6 +1450,29 @@ void GraphicsBus::vif(unsigned ch,Bytes b){
                                     q(i)[k]=std::bit_cast<uint32_t>(float(int32_t(q(i)[k])));
                                 for(unsigned k=0;k<2;++k)
                                     q(64+i)[k]=std::bit_cast<uint32_t>(float(int32_t(q(64+i)[k]))/4096.f);
+                            }
+                            if(specSquares){
+                                // XITOP B6/F1/12C: VF7..9 and VF15..17 are
+                                // separate diffuse and specular normal matrices.
+                                // VF10 + VF11..14*diffuse + VF18..21*specular.
+                                float diffuse[4]{},specular[4]{};
+                                for(unsigned k=0;k<4;++k){
+                                    for(unsigned j=0;j<3;++j){
+                                        const float normal=f(128+i,j);
+                                        diffuse[k]+=f(201+j,k)*normal;
+                                        specular[k]+=f(209+j,k)*normal;
+                                    }
+                                    diffuse[k]=std::max(0.f,diffuse[k]);
+                                    specular[k]=std::max(0.f,specular[k]);
+                                    for(unsigned j=0;j<specSquares;++j)specular[k]*=specular[k];
+                                }
+                                for(unsigned k=0;k<4;++k){
+                                    float v=f(204,k);
+                                    for(unsigned j=0;j<4;++j)v+=f(205+j,k)*diffuse[j];
+                                    for(unsigned j=0;j<4;++j)v+=f(212+j,k)*specular[j];
+                                    q(128+i)[k]=uint32_t(int32_t(std::min(std::max(0.f,v),f(216,k))));
+                                }
+                                continue;
                             }
                             if(program==0x169 || squares){
                                 // VU1 169: normal matrix, MAXx, colour matrix,

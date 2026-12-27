@@ -1,4 +1,10 @@
 // Additional lowering for the post-startup graph.
+if(op==47 && (b==16 || b==20 || b==22)){
+    o<<"s.indexedCache("<<addr<<","<<b<<");\n";return;
+}
+if((w&0xffe0ffff)==0x4000e000 && b){
+    o<<y<<"=sx(s.tagLo);\n";return;
+}
 if(op==28 && !a && d && (w&2047)==0x7c8){ // PPAC5: RGBA8888 to A1B5G5R5
     o<<"{auto pack=[](uint64_t r){return ((r>>3)&0x0000001f0000001full)|"
        "((r>>6)&0x000003e0000003e0ull)|((r>>9)&0x00007c0000007c00ull)|"

@@ -43,7 +43,7 @@ if ($Fuji) { $settings.TT_TEST_ALTERNATE='1' }
 if ($Throttle) { $settings.TT_TEST_THROTTLE='1' }
 if ($Steer) { $settings.TT_TEST_STEER="$Steer" }
 if ($Brake) { $settings.TT_TEST_BRAKE='1' }
-& (Join-Path $root 'dev.ps1') build
+& (Join-Path $root 'dev.ps1') core-only
 $saved=@{}
 $offset=if ([IO.File]::Exists($timing)) { (Get-Item -LiteralPath $timing).Length } else { 0 }
 try {

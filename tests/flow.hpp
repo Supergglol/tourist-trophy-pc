@@ -181,6 +181,23 @@ struct Session {
                     <<" vertices "<<s.bus.first<<" "<<s.bus.gs[5]<<std::dec<<std::endl;
                 XINPUT_STATE input{};
                 unsigned port=0;
+                auto applyTaps=[&](const char* taps){
+                        input.Gamepad={};
+                        unsigned at,mask,duration;
+                        while(*taps){
+                            int steer=0;
+                            int fields=sscanf(taps,"%u=%u:%u:%d",&at,&mask,&duration,&steer);
+                            if(fields<2)break;
+                            if(fields==2)duration=4;
+                            if(s.bus.flips>=at && s.bus.flips-at<duration){
+                                input.Gamepad.wButtons=WORD(mask);
+                                input.Gamepad.sThumbLX=short(std::clamp(steer,-32768,32767));
+                            }
+                            auto comma=strchr(taps,',');
+                            if(!comma)break;
+                            taps=comma+1;
+                        }
+                };
                 for(unsigned i=0;i<XUSER_MAX_COUNT && port<2;++i){
                     bool keyboard=false;
                     // Optional live shortcut plays the normal input sequence.
@@ -214,7 +231,10 @@ struct Session {
                         pad::readLive(i,discarded,keys);
                         if(i)continue;
                     }
-                    if(!i && scripted){
+                    if(i && scripted && padSequence && !interactivePal && std::getenv("TT_MENU_TAPS_P2")){
+                        if(i!=1)break;
+                        applyTaps(std::getenv("TT_MENU_TAPS_P2"));
+                    }else if(!i && scripted){
                         input={};
                         unsigned frame=s.bus.flips;
                         // Only the scripted menu schedule waits for selector animations.
@@ -245,7 +265,8 @@ struct Session {
                             if((frame>=490 && frame<494)||(frame>=620 && frame<624)||(frame>=820 && frame<824))
                                 input.Gamepad.wButtons=XINPUT_GAMEPAD_A;
                             if(frame>=800 && frame<804)input.Gamepad.wButtons=XINPUT_GAMEPAD_DPAD_RIGHT;
-                            if(frame>=910 && frame<914)input.Gamepad.wButtons=XINPUT_GAMEPAD_START;
+                            if(frame>=910 && frame<914 && !std::getenv("TT_KEEP_OPENING"))
+                                input.Gamepad.wButtons=XINPUT_GAMEPAD_START;
                             if(frame>=1150 && frame<1154)input.Gamepad.wButtons=XINPUT_GAMEPAD_DPAD_DOWN;
                             if(frame>=1175 && frame<1179)input.Gamepad.wButtons=XINPUT_GAMEPAD_DPAD_UP;
                             if((frame>=1200 && frame<1204)||(frame>=1300 && frame<1304))input.Gamepad.wButtons=XINPUT_GAMEPAD_A;
@@ -284,23 +305,7 @@ struct Session {
 #if defined(CORE_PASS) && !defined(TT_DESKTOP)
                             if(!liveTaps.empty())taps=liveTaps.c_str();
 #endif
-                            if(taps){
-                                input.Gamepad={};
-                                unsigned at,mask,duration;
-                                while(*taps){
-                                    int steer=0;
-                                    int fields=sscanf(taps,"%u=%u:%u:%d",&at,&mask,&duration,&steer);
-                                    if(fields<2)break;
-                                    if(fields==2)duration=4;
-                                    if(s.bus.flips>=at && s.bus.flips-at<duration){
-                                        input.Gamepad.wButtons=WORD(mask);
-                                        input.Gamepad.sThumbLX=short(std::clamp(steer,-32768,32767));
-                                    }
-                                    auto comma=strchr(taps,',');
-                                    if(!comma)break;
-                                    taps=comma+1;
-                                }
-                            }
+                            if(taps)applyTaps(taps);
                         }
                         if((frame>=420 && frame<=494) || (frame>=909 && frame<=915) || (frame>=2120 && frame<=2124) ||
                            (frame>=1150 && frame<=1935 && (frame==1934 || frame==1844 || frame%25<=5 || input.Gamepad.wButtons)))
@@ -329,7 +334,17 @@ struct Session {
                     if(!c.first)continue;
                     c.linked=true;
                     ++c.seq;
-                    pad::publishDbc(s,(c.seq&1)?c.second:c.first,c.seq,&input.Gamepad);
+                    auto dest=(c.seq&1)?c.second:c.first;
+                    pad::publishDbc(s,dest,c.seq,&input.Gamepad);
+                    if(scripted && !interactivePal && std::getenv("TT_MENU_TAPS_P2")){
+                        static unsigned last[2]{};
+                        unsigned value=s.ram[dest+28]|(s.ram[dest+29]<<8)|(s.ram[dest+32]<<16);
+                        if(value!=last[port-1]){
+                            last[port-1]=value;
+                            std::cerr<<"Test DBC J"<<port<<" flip "<<s.bus.flips<<" buttons "<<(value&65535)
+                                     <<" LX "<<(value>>16)<<"\n";
+                        }
+                    }
                 }
                 for(;port<2;++port){
                     auto& c=dbcChannels[port];
@@ -713,6 +728,22 @@ struct Session {
     }
     bool advance(Machine& s){
         ++steps;
+#if defined(CORE_PASS) && !defined(TT_DESKTOP)
+        // Local same-build checkpoint, only at the return from the licence
+        // resource read. Preserve the unmodified buffers for regression tests.
+        if(argv && s.pc==0x1081bc && s.bus.flips){
+            if(auto path=std::getenv("TT_LESSON_SNAPSHOT")){
+                static_assert(std::is_trivially_copyable_v<State>);
+                std::ofstream out(path,std::ios::binary);
+                out.exceptions(std::ios::badbit|std::ios::failbit);
+                out.write("TTN1",4);
+                out.write(reinterpret_cast<const char*>(&argv),sizeof argv);
+                out.write(reinterpret_cast<const char*>(static_cast<State*>(&s)),sizeof(State));
+                out.write(reinterpret_cast<const char*>(s.scratch),sizeof s.scratch);
+                out.write(reinterpret_cast<const char*>(s.ram.data()),s.ram.size());
+            }
+        }
+#endif
         if(argv)history[steps%history.size()]=s.pc;
 #ifdef CORE_PASS
         static const unsigned field=[]{
@@ -910,8 +941,11 @@ struct Session {
             else if(r[4]==sx(0x80000002)){require(r[5]==1 && s.read(argv?0x790200:0x104f240,4)==1);rpc=true;r[2]=0;}
             else {require(r[4]==sx(0x80000001));r[2]=shared;shared=r[5];}
             break;
-        case 0x4fe324: case 0x1021164:{
-            require(r[3]==119 && ready && (r[5]==1 || r[5]==2));
+        case 0x4fe334: case 0x4fe324: case 0x1021164:{
+            // 501024 selects the IRQ-safe entry for the same DMA descriptors.
+            if(s.pc==0x4fe334)require(idleIRQ && int32_t(r[3])==-119);
+            else require(r[3]==119);
+            require(ready && (r[5]==1 || r[5]==2));
             unsigned arg=0;
             if(r[5]==2){
 
@@ -1481,7 +1515,7 @@ struct Session {
             blocked.sleep(current);
             r[2]=0;s.pc+=4;return schedule(s);
         }
-        case 0x4fee38:require(int32_t(r[3])==-47);r[2]=idleIRQ?0:current;break;
+        case 0x4fef50: case 0x4fee38:require(int32_t(r[3])==-47);r[2]=idleIRQ?0:current;break;
         case 0x4fde94:
             require(r[3]==51 && (r[4]==1 || (r[4]>=3 && r[4]<=workers.size()+2)));
             blocked.wake(r[4]);r[2]=0;s.pc+=4;return idleIRQ || schedule(s);
@@ -1504,7 +1538,7 @@ struct Session {
             current=3;r[2]=0;break;
         }
 
-        case 0x1001c8: case 0x10001c8: // Initial thread arguments from ExecPS2.
+        case 0x4fdf24: case 0x1001c8: case 0x10001c8: // Initial thread arguments from ExecPS2.
             require(r[3]==60 && r[5]+r[6]==s.ram.size());
             s.store(r[7],4,argv?2:0);
             for(unsigned i=0;i<2 && argv;i++){
@@ -1515,10 +1549,16 @@ struct Session {
             s.store(r[7]+(argv?12:4),4,0);
             r[2]=r[5]+r[6]-0x100;
             break;
-        case 0x1001e4: case 0x10001e4:
+        case 0x4fdf34: case 0x1001e4: case 0x10001e4:
             require(r[3]==61 && r[5]==UINT64_MAX);
             heapStart=r[4]; heapEnd=0x1ff8000;
             break;
+        case 0x4fdf44: // EndOfHeap, checked by the allocator at 4fe6b0
+            require(r[3]==62 && heapEnd && heapEnd<=s.ram.size());
+            r[2]=heapEnd;break;
+        case 0x4fe3c4: // GetMemorySize, distinct from the user heap limit
+            require(r[3]==127);
+            r[2]=s.ram.size();break;
         case 0x4fdf64: case 0x1020da4:
             if(argv && semas>=2){
                 unsigned limit=s.read(r[4]+4,4),count=s.read(r[4]+8,4);
@@ -1658,11 +1698,6 @@ struct Session {
         case 0x1029818:
             require(!r[5] && !r[6] && r[4]<s.ram.size()-64 && memchr(&s.ram[r[4]],0,64));
             r[2]=mapModule(reinterpret_cast<const char*>(&s.ram[r[4]]));s.pc=r[31];return true;
-        case 0x4fe8f0:
-        case 0x4fe7b0: // Indexed cache sweeps in a unified, coherent memory mapping.
-            require(argv && r[31]==(s.pc==0x4fe7b0?0x4fe8a4:0x4fe9e4) && !(r[4]&63) && !(r[5]&63) && r[4]<=r[5] && r[5]<s.ram.size());
-            std::atomic_thread_fence(std::memory_order_seq_cst);
-            s.pc=r[31];return true;
         case 0x1021698:
             require(r[4]==padBuffer && r[5]==padBuffer+255);
             std::atomic_thread_fence(std::memory_order_seq_cst);s.pc=r[31];return true;
@@ -1710,6 +1745,19 @@ struct Session {
         case 0x1020bb0:
             require(current==1 && r[4]==4 && !cardStarted && cardThread.pc);
             cardThread={};r[2]=0;s.pc=r[31];return true;
+        case 0x4fdd04: // iEnableIntc inside the IPU handler
+            require(idleIRQ && int32_t(r[3])==-26 && r[4]==8 && ipuHandler);
+            r[2]=!(intcMask&256u);intcMask|=256u;break;
+        case 0x4fdd24: case 0x4fdd34: { // iEnableDmac / iDisableDmac
+            bool enable=s.pc==0x4fdd24;
+            require(idleIRQ && int32_t(r[3])==(enable?-28:-29) &&
+                    r[4]<6 && dmaHandlers[r[4]]);
+            unsigned mask=1u<<(16+r[4]);
+            r[2]=bool(s.dmaStat&mask)!=enable;
+            if(enable)s.dmaStat|=mask;
+            else s.dmaStat&=~mask;
+            break;
+        }
         case 0x4fdd14: // iDisableIntc inside the IPU handler
             require(idleIRQ && int32_t(r[3])==-27 && r[4]==8);
             r[2]=(intcMask>>8)&1;intcMask&=~256u;break;
@@ -1861,6 +1909,17 @@ struct Session {
             require(r[3]==91 && s.read((table&0x1fffffff)+4*91,4)==0x80076000);
             require(!std::memcmp(&s.ram[0x76000],&s.ram[0x1037630],0x68));
             s.pc=0x80076000;return true;
+        // Other PAL copies of the kernel install and dispatch wrappers.
+        // Only transfer to an actual aligned entry installed in guest RAM.
+        case 0x5070f4: case 0x50733c: case 0x5074ac:
+        case 0x507384: case 0x4fe114:{
+            const unsigned id=(s.pc==0x507384 || s.pc==0x4fe114)?91:90;
+            require(r[3]==id);
+            uint32_t target=s.read((table&0x1fffffff)+4*id,4);
+            require(target && !(target&3) && (target&0x1fffffffu)<s.ram.size());
+            s.pc=target;return true;
+        }
+        case 0x50732c: case 0x5074ec: case 0x4fe2e4:
         case 0x509bdc: case 0x102c404:
         case 0x50774c: case 0x102a58c:
             require(r[3]==116 && r[4]<=300);

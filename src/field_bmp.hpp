@@ -11,9 +11,11 @@ inline void writeFieldBmp(GraphicsBus* g,const char* path){
     out.write(reinterpret_cast<char*>(&signature),2);
     out.write(reinterpret_cast<char*>(header),sizeof(header));
     bool field=(g->display[2]&3)==3 && ((g->display[10]>>44)&2047)==511 && (g->gs[0x40]>>48&2047)==255;
+    std::vector<uint32_t> scratch;
+    auto pixels=g->scanoutPixels(scratch);
     for(int y=511;y>=0;--y){
-        auto line=g->rgb.data()+640*(512*(page/160)+(field?y/2:y));
-        out.write(reinterpret_cast<char*>(line),640*4);
+        auto line=pixels+640*(field?y/2:y);
+        out.write(reinterpret_cast<const char*>(line),640*4);
     }
     out.close();
 }

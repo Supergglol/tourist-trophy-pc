@@ -35,7 +35,7 @@ set(PWSH "${TT_POWERSHELL}")
 set(INSPECT "${CMAKE_SOURCE_DIR}/InspectCore.ps1")
 add_custom_command(OUTPUT core.inc core-local.bin
  COMMAND "${PWSH}" -NoProfile -File "${INSPECT}" -Build "${CMAKE_BINARY_DIR}" -Generate
- DEPENDS lift blocks.inc "${INSPECT}" VERBATIM)
+ DEPENDS probe lift blocks.inc "${INSPECT}" VERBATIM)
 add_custom_target(core_image DEPENDS core.inc core-local.bin)
 add_dependencies(core_image probe)
 add_executable(extend src/recompiler/paths.cpp)

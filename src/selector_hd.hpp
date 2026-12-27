@@ -3,12 +3,20 @@
 // Presentation only. The original GS surfaces remain authoritative for EE reads.
 namespace palHD {
 inline bool enabled=false;
+inline int sampleX=0,sampleY=0;
+inline unsigned sceneDraws=0,sceneFrame=0;
+inline std::vector<uint32_t> scenePixels;
 inline const GraphicsBus* owner=nullptr;
 inline std::vector<uint32_t> pages[2];
 inline unsigned frameId[2]{};
 inline int fieldOrigin[2]{};
 inline bool display(uint32_t* dst,unsigned number){
+    if(number==sceneFrame && !scenePixels.empty()){
+        std::copy(scenePixels.begin(),scenePixels.end(),dst);
+        return true;
+    }
     if(!owner || owner->flips!=number)return false;
+    if(((owner->display[9]>>15)&31)==2)return false;
     unsigned page=(owner->display[9]&511)/160;
     if(page>1 || pages[page].empty() || number-frameId[page]>2)return false;
     for(int y=0;y<height;y++)
@@ -47,43 +55,41 @@ void draw(GraphicsBus& bus,unsigned page,Point p,Point q,Point r,GraphicsBus::Ve
         return gs[0]&256?float(v.st>>(16*axis)&16383)/16:
             std::bit_cast<float>(uint32_t(v.st>>(32*axis)))*(1<<(tex>>(26+4*axis)&15));
     };
-    if(uMax==639 && vMax==511 && !fmt && gs[0]==0x5c){
-        // Read all 512 video lines before field reduction. The second
+    if(uMax==639 && (vMax==511 || vMax==255) && !fmt && gs[0]==0x5c){
+        const int rows=int(vMax)+1;
+        // Read all video lines before field reduction. The second
         // triangle uses the same UV map as the first one.
         if(p.x!=-8 || q.x!=10232 || q.y!=p.y || r.x!=-8 || r.y!=p.y+4096 ||
-           uv(a,0)!=0 || uv(a,1)!=0 || uv(b,0)!=640 || uv(c,1)!=512 ||
+           uv(a,0)!=0 || uv(a,1)!=0 || std::abs(uv(b,0)-640)>.001f || std::abs(uv(c,1)-rows)>.001f ||
            uint32_t(a.rgba)!=0x80808080)return;
         static std::vector<uint32_t> raw(640*512),cached,full(width*height);
-        scanlines(0,512,[&](int y){
+        raw.resize(640*rows);
+        scanlines(0,rows,[&](int y){
             for(unsigned x=0;x<640;++x)raw[y*640+x]=sample(x,y);
         });
         if(raw!=cached){
             cached=raw;
-            render(raw.data(),full.data(),false);
+            videoScale(raw.data(),full.data(),rows);
         }
         buf.resize(active*height);
         for(int y=0;y<height;++y)std::copy_n(full.data()+y*width+margin,active,buf.data()+y*active);
         owner=&bus;fieldOrigin[page]=p.y;frameId[page]=bus.flips;
         return;
     }
-    if(uMax==639 && vMax==479 && fmt==20 && p.x==-8 && (p.y==-4 || p.y==-8 || p.y==-12) && q.x==10232 &&
+    if(uMax==639 && vMax==479 && (fmt==20 || fmt==19) && p.x==-8 && (p.y==-4 || p.y==-8 || p.y==-12) && q.x==10232 &&
        q.y==p.y && r.x==-8 && r.y==p.y+4096 && uv(a,0)==0 && uv(a,1)==0 &&
-       uv(b,0)==641 && uv(c,1)==481 && uint32_t(a.rgba)==0x80808080){
+       ((std::abs(uv(b,0)-641)<.001f && std::abs(uv(c,1)-481)<.001f) || (uv(b,0)==640 && uv(c,1)==480)) && (a.rgba>>24&255)==128){
         // The two triangles of the full-screen strip share a single affine UV map.
         static std::vector<uint32_t> raw(640*480),previous,filtered(active*height);
-        for(int y=0;y<480;y++)for(int x=0;x<640;x++)raw[y*640+x]=sample(x,y);
+        auto tint=_mm_mul_ps(unpack((a.rgba&0xff00ff00)|((a.rgba&255)<<16)|((a.rgba>>16)&255)),_mm_set1_ps(1.f/128));
+        for(int y=0;y<480;y++)for(int x=0;x<640;x++)
+            raw[y*640+x]=pack(_mm_mul_ps(unpack(sample(x,y)),tint));
         if(raw!=previous){
             previous=raw;
-            for(int y=0;y<height;y++){
-                float v=std::clamp((y+.5f)*481/height-.5f,0.f,479.f);int j=int(v);
-                auto row=raw.data()+640*j,next=raw.data()+640*std::min(j+1,479);
-                for(int x=0;x<active;x++){
-                    float u=std::clamp((x+.5f)*641/active-.5f,0.f,639.f);int i=int(u),k=std::min(i+1,639);
-                    auto l=lerp(unpack(row[i]),unpack(row[k]),u-i);
-                    auto h=lerp(unpack(next[i]),unpack(next[k]),u-i);
-                    filtered[y*active+x]=pack(lerp(l,h,v-j));
-                }
-            }
+            static std::vector<uint32_t> full(width*height);
+            scale(raw.data(),full.data(),480);
+            for(int y=0;y<height;++y)
+                std::copy_n(full.data()+y*width+margin,active,filtered.data()+y*active);
         }
         owner=&bus;fieldOrigin[page]=p.y;buf=filtered;frameId[page]=bus.flips;
         return;
