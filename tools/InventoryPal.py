@@ -12,6 +12,12 @@ build = root / 'build'
 units = ['core', 'core_paths', 'core_extra', 'core_live', 'core_menu', 'core_race']
 manifest = root / 'src/recompiler/core_catalog.txt'
 
+def session_cases():
+    flow = (root/'tests/flow.hpp').read_text(encoding='utf-8').split('switch(s.pc){', 1)[1]
+    for name in re.findall(r'^\s*#include\s+"([^"]+\.inc)"', flow, re.M):
+        flow += (root/'tests'/name).read_text(encoding='utf-8')
+    return {int(pc, 16) for pc in re.findall(r'case\s+0x([\da-fA-F]+):', flow)}
+
 def pcs(path):
     return {int(m[1]) for m in re.finditer(rb'^case ([0-9]+):run_', path.read_bytes(), re.M)}
 

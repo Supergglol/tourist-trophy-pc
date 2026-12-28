@@ -2,8 +2,14 @@
 #include <cmath>
 #include <bit>
 #include <cstdint>
+#include <optional>
+#include "ee_product.hpp"
+#include "ee_division.hpp"
 #include <iostream>
 #include <fstream>
+#include <cstdio>
+#include <cstdlib>
+#include <unordered_set>
 #ifndef _M_X64
 #error x64 required
 #endif
@@ -21,7 +27,10 @@ inline uint32_t eeMultiply(uint32_t x,uint32_t y){
     uint32_t sign=(x^y)&0x80000000u;
     int ex=(x>>23)&255,ey=(y>>23)&255;
     if(!ex || !ey)return sign;
-    uint64_t product=uint64_t(0x800000u|(x&0x7fffff))*(0x800000u|(y&0x7fffff));
+    const unsigned a=0x800000u|(x&0x7fffff),b=0x800000u|(y&0x7fffff);
+    uint64_t product=uint64_t(a)*b;
+    // A missing carry cannot change the retained significand outside this range.
+    if((product&0x7fffff)<32768 && eeLostProductCarry(a,b,uint32_t(product)))product-=32768;
     int high=int(product>>47);
     int exp=ex+ey-127+high;
     if(exp<=0)return sign;
@@ -40,8 +49,9 @@ inline uint32_t eeDivide(uint32_t x,uint32_t y,uint32_t& control){
     }
     if(!ex)return sign;
     unsigned a=0x800000u|(x&0x7fffff),b=0x800000u|(y&0x7fffff);
-    int exp=127+ex-ey-int(a<b);
-    auto q=uint32_t((uint64_t(a)<<(23+int(a<b)))/b);
+    auto q=eeQuotient(a,b);
+    int exp=126+ex-ey;
+    if(q>=0x1000000u){q>>=1;++exp;}
     if(exp<=0)return sign;
     if(exp>255)return sign|0x7fffffffu;
     return sign|(unsigned(exp)<<23)|(q&0x7fffffu);
@@ -78,6 +88,7 @@ struct State {
     }
 };
 inline void (*presentFrame)(const uint32_t*,unsigned)=nullptr;
+inline uint64_t palScanoutField=0;
 #include <vector>
 #include "../graphics_bus.hpp"
 #include "gs_download.hpp"
@@ -96,10 +107,46 @@ inline void require(bool ok, std::source_location loc=std::source_location::curr
     if(!ok)throw std::runtime_error(std::string("PAL mismatch at ")+loc.file_name()+" line "+std::to_string(loc.line()));
 }
 struct Machine : State {
+    inline static const bool traceTransfers=std::getenv("TT_TRACE_TRANSFERS")!=nullptr;
+    static void traceIndirect(uint32_t source,uint32_t target){
+        if(!traceTransfers)return;
+        static thread_local std::unordered_set<uint64_t> seen;
+        if(seen.insert((uint64_t(source)<<32)|target).second)
+            std::fprintf(stderr,"PAL edge %08x %08x\n",source,target);
+    }
 
 
     std::vector<uint8_t> ram = std::vector<uint8_t>(0x2000000,0xa5);
     unsigned wired=0,tlb[48][4]{};
+    uint32_t palCp0[11]{};
+    // One observed CP0.Random value at the next TLBWR. No instruction or
+    // cycle clock is available here, so never synthesize or reuse a sample.
+    std::optional<unsigned> palTlbRandomSample;
+    void palTlbOperation(unsigned fn){
+        if(fn==8){ // TLBP, match VPN2 and either a global entry or the ASID.
+            palCp0[0]=0x80000000u;
+            for(unsigned i=0;i<48;++i){
+                const auto& t=tlb[i];
+                const unsigned vpnMask=0xffffe000u & ~t[0];
+                if(((t[1]^palCp0[10])&vpnMask)!=0)continue;
+                if(!(t[2]&t[3]&1u) && ((t[1]^palCp0[10])&255))continue;
+                palCp0[0]=i;break;
+            }
+            return;
+        }
+        unsigned i=palCp0[0]&63;
+        if(fn==6){
+            if(!palTlbRandomSample)throw std::runtime_error("PAL TLBWR missing CP0.Random sample");
+            i=*palTlbRandomSample;
+            palTlbRandomSample.reset();
+            if(i<wired || i>=48)throw std::runtime_error("PAL TLBWR invalid CP0.Random sample");
+        }else if(i>=48 || (fn!=1 && fn!=2))throw std::runtime_error("PAL TLB index or operation");
+        constexpr unsigned fields[]={5,10,2,3};
+        for(unsigned j=0;j<4;++j){
+            if(fn==1)palCp0[fields[j]]=tlb[i][j];
+            else tlb[i][j]=palCp0[fields[j]];
+        }
+    }
     unsigned timerReads=0,status=0x10001,errorPC=0;
     uint32_t epc{},cause{},badVAddr{},badPAddr{};
     // Guest-visible indexed D-cache metadata. The native RAM mapping has
@@ -112,6 +159,10 @@ struct Machine : State {
         if(op==20)std::atomic_thread_fence(std::memory_order_seq_cst);
         tag=0;
     }
+    // Only Session can route a trap to a registered guest vector. Direct
+    // block tests and unregistered traps retain the generated diagnostic.
+    struct BreakDelivery {};
+    bool routeBreak=false;
     void breakFault(uint32_t at,bool delay){
         pc=at;
         if(!(status&2)){
@@ -120,6 +171,7 @@ struct Machine : State {
         }
         cause=(cause&~0x7cu)|(9u<<2);
         status|=2;
+        if(routeBreak && !(status&0x400004u))throw BreakDelivery{};
     }
     uint32_t count=0,mode=0,compare=0;
     bool sifArmed=false;
@@ -174,6 +226,14 @@ struct Machine : State {
     uint64_t movieRegister(uint32_t a,unsigned n,bool write,uint64_t v=0);
     unsigned csrWrites=0,csrReads=0;
     uint8_t scratch[0x4000]{};
+    // Installed PAL kernel images. The destination ranges are disjoint and
+    // short of a full page, so never alias an entire KSEG0 page into RAM.
+    static constexpr bool palKernelWindow(uint32_t a,unsigned n){
+        if(!(n==1 || n==2 || n==4 || n==8) || (a&(n-1)))return false;
+        return (a>=0x80074000u && a<=0x800747a8u-n) ||
+               (a>=0x80075000u && a<=0x80075330u-n) ||
+               (a>=0x80076000u && a<=0x80076740u-n);
+    }
     uint64_t read(uint32_t a,unsigned n){
         if(a>=0x11004000 && a<0x11005000){
             require(n && n<=8 && !(a%n) && a<=0x11005000-n);
@@ -183,8 +243,7 @@ struct Machine : State {
         }
         if(a>=0x10002000 && moviePort(a))return movieRegister(a,n,false);
         if(a>=0x20000000 && a<0x22000000)a-=0x20000000;
-        if(a>=0x80075000 && a<0x80075330 && n==4)a-=0x80000000;
-        if(a>=0x80076000 && a<0x80076740 && n==4)a-=0x80000000;
+        if(a>=0x80074000u && palKernelWindow(a,n))a-=0x80000000u;
         if(a==0x12001000 && n==8){
 
             ++csrReads;return video.csr()|(bus.finishPending?2ull:0ull);
@@ -207,7 +266,7 @@ struct Machine : State {
             require(n<=8 && a%n==0);
             uint64_t tmp=0;std::memcpy(&tmp,scratch+(a-0x70000000),n);return tmp;
         }
-        require(n<=8 && a%n==0 && a<=ram.size()-n);
+        require(n && n<=8 && a%n==0 && a<=ram.size()-n);
         uint64_t v=0;
         std::memcpy(&v,&ram[a],n);
         return v;
@@ -265,6 +324,7 @@ struct Machine : State {
                 bus.recordFrame(3);
                 ++bus.flips;
                 if(presentFrame){
+                    palScanoutField=video.fields;
                     // PAL interlaced frame mode scans the same 256 source lines
                     // in both fields. Keep GS memory intact for subsequent draws.
                     if(video.interlaced && video.frameMode && (bus.display[2]&3)==3 &&
@@ -336,13 +396,12 @@ struct Machine : State {
         if((a==0x10001000 || a==0xb0001000) && n==4){count=v&65535;return;}
         if((a==0x10001010 || a==0xb0001010) && n==4){mode=(mode&0xc00&~v)|(v&0x3ff);return;}
         if((a==0x10001020 || a==0xb0001020) && n==4){compare=v&65535;return;}
-        if(a>=0x80075000 && a<0x80075330 && n==4)a-=0x80000000;
-        if(a>=0x80076000 && a<0x80076740 && n==4)a-=0x80000000;
+        if(a>=0x80074000u && palKernelWindow(a,n))a-=0x80000000u;
         if(a>=0x70000000 && a<0x70004000){
             require(n<=8 && a%n==0);
             std::memcpy(scratch+(a-0x70000000),&v,n);return;
         }
-        require(a%n==0 && a<=ram.size()-n);
+        require(n && (n<=8 || n==16) && a%n==0 && a<=ram.size()-n);
         if(n==16) std::memset(&ram[a],0,16);
         else std::memcpy(&ram[a],&v,n);
     }

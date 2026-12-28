@@ -11,8 +11,8 @@ db = sqlite3.connect((root/'FUNCTIONS.db').as_uri()+'?mode=ro',uri=True)
 if db.execute("SELECT digest FROM image WHERE id='core'").fetchone() != (hashlib.sha256(data).hexdigest(),):
     raise SystemExit('CORE image and database differ')
 words = memoryview(data)[308:308+0x47bf6c].cast('I')
-handlers = (root/'tests/flow.hpp').read_text(encoding='utf-8').split('switch(s.pc){',1)[1]
-handlers = set(int(s,16) for s in re.findall(r'case\s+0x([\da-fA-F]+):',handlers))
+from InventoryPal import session_cases
+handlers = session_cases()
 calls = collections.defaultdict(set)
 for src,dst in db.execute("SELECT src,dst FROM refs WHERE image='core' AND kind='UNCONDITIONAL_CALL'"):
     if 0x100000<=src<0x57bf6c and not src%4 and words[(src-0x100000)//4]==(0x0c000000 | (dst>>2)):
@@ -34,7 +34,7 @@ print('SYSCALL wrappers',len(services),'with explicit case',len(handlers & servi
 # Use actual generated dispatch cases, not just inferred labels. An old
 # address now in the graph still needs a runtime check of its semantics.
 known=set().union(*(pcs(build/(unit+'.inc')) for unit in [*units,'core_catalog']))
-args=['rg','--no-heading','--no-filename','--no-messages','-g','*.log',
+args=['rg','--no-heading','--no-filename','--no-ignore','-g','*.log','-g','!**/analysis-local/**',
       '-o',r'^(?:Local step |untranslated PC |fault )[0-9a-fA-F]+',str(build)]
 result=subprocess.run(args,capture_output=True,check=False)
 if result.returncode not in (0,1):

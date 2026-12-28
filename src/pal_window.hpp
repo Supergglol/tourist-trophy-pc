@@ -58,8 +58,13 @@ static void showPal(const uint32_t* pixels,unsigned number){
     }
     using Clock=std::chrono::steady_clock;
     static auto next=Clock::now();
+    static uint64_t previous=palScanoutField;
+    const auto interval=PalVideo::scanoutInterval(previous,palScanoutField);
+    previous=palScanoutField;
+    if(interval.count()==0 || number==127)next=Clock::now();
+    else next+=interval;
     while(Clock::now()<next){pumpPal();std::this_thread::sleep_until(std::min(next,Clock::now()+std::chrono::milliseconds(2)));}
-    next=std::max(next+std::chrono::milliseconds(40),Clock::now());
+    if(Clock::now()>next+PalVideo::period)next=Clock::now();
     pumpPal();
     bool doubled=true;
     for(int y=0;y<512 && doubled;y+=2)
@@ -70,7 +75,9 @@ static void showPal(const uint32_t* pixels,unsigned number){
     palHD::finish(scanout.data());
     if(number>126 && (interactivePal || std::getenv("TT_PRESENT"))){
         presenting=true;
-        presenter.submit(palWindow,scanout,!interactivePal && number>127 && number!=347 && !immediatePadFrame,!interactivePal);
+        const bool smooth=!interactivePal && !std::getenv("TT_NATIVE_PRESENT") &&
+                          number>127 && number!=347 && !immediatePadFrame;
+        presenter.submit(palWindow,scanout,smooth,!interactivePal);
         immediatePadFrame=false;
         return;
     }

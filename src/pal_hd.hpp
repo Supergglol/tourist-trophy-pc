@@ -102,16 +102,31 @@ inline void scale(const uint32_t* src,uint32_t* dst,int rows){
         }
     });
 }
+// Compact the presentation scratch buffer only after checking every pair.
+// A single different pixel can be genuine detail in a full-height texture.
+inline int compactVideoRows(uint32_t* pixels,int rows){
+    if(rows!=512)return rows;
+    for(int y=0;y<256;++y){
+        const auto row=pixels+y*1280;
+        if(!std::equal(row,row+640,row+640))return rows;
+    }
+    for(int y=1;y<256;++y)
+        std::copy_n(pixels+y*1280,640,pixels+y*640);
+    return 256;
+}
 // IPU CSC duplicates each chroma pair over a 2x2 square. Smooth only
 // colour differences, retaining the luma of the original decoded sample.
-inline void videoScale(const uint32_t* src,uint32_t* dst,int rows){
+inline void videoScale(const uint32_t* src,uint32_t* dst,int rows,bool pairedRowsRemoved=false){
     std::vector<uint32_t> filtered(640*rows);
     auto luma=[](uint32_t c){return int((c>>16&255)*77+(c>>8&255)*150+(c&255)*29);};
     scanlines(0,rows,[&](int y){
         for(int x=0;x<640;++x){
             int i=y*640+x;
             int dx=x==0 || x==639?0:(x&1?1:-1);
-            int dy=y==0 || y==rows-1?0:(y&1?640:-640);
+            // After compacting 512 pairwise identical lines into 256 rows each
+            // remaining row has its own chroma. An extra vertical 3:1 filter
+            // would bleed colour from an unrelated pair across that edge.
+            int dy=pairedRowsRemoved || y==0 || y==rows-1?0:(y&1?640:-640);
             auto a=src[i],b=src[i+dx],c=src[i+dy],d=src[i+dx+dy];
             int correction=7*luma(a)-3*luma(b)-3*luma(c)-luma(d);
             unsigned result=a&0xff000000;

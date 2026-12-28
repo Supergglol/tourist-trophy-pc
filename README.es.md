@@ -4,19 +4,24 @@
 
 Port experimental para Windows x64. El recompilador estático transforma rutinas R5900 de PS2 en C++20 durante la compilación local. El ejecutable carga los recursos de tu propia ISO PAL. **Aún falta demostrar que se puede completar la partida.** La prioridad es terminar todos los modos en español.
 
+## Estado de desarrollo
+
+El código de esta rama es experimental. La última prueba automática de arranque en español alcanzó el límite de captura 850. La campaña completa, los desbloqueos y el mando físico siguen pendientes de validación. Las versiones descargables pueden ir por detrás de esta rama.
+
+[Resultados técnicos y límites de las pruebas](COMPATIBILITY.md) · [Plan de desarrollo](ROADMAP.md)
 ## Prueba para Windows x64
 
-Busca **Tourist-Trophy-PAL-Setup.exe** en [Releases](https://github.com/Supergglol/tourist-trophy-pc/releases). El instalador experimental sin firma compila el port en tu equipo con tu propia ISO PAL SCES-533.72 v1.00. Reserva varios GB para las herramientas de C++. El asistente pide permiso antes de instalar dependencias con WinGet. Consulta la [guía de instalación](PORT-PC.md). Novato 6 sigue bloqueado.
+Busca **Tourist-Trophy-PAL-Setup.exe** en [Releases](https://github.com/Supergglol/tourist-trophy-pc/releases). El instalador experimental sin firma compila el port en tu equipo con tu propia ISO PAL SCES-533.72 v1.00. Reserva varios GB para las herramientas de C++. El asistente pide permiso antes de instalar dependencias con WinGet. Consulta la [guía de instalación](PORT-PC.md).
 
 ## Estado de las pruebas locales
 
 | Área | Resultado |
 | --- | --- |
 | Menús | Menús y creación de perfiles en español, francés, alemán, inglés e italiano. Tarjeta virtual con guardado y recarga en español. |
-| Autoescuela | Plata en Novato 1 y 2. El ejecutable recargó ambas medallas y llegó a 33 km/h en Novato 3 con la Suzuki Skywave. Quedó en la vuelta 1/3. |
+| Autoescuela | Se recuperaron medallas de Novato 1–4 tras volver a cargar la tarjeta virtual. Queda por verificar el resto de la escuela. |
 | Garaje en español | El guion seleccionó los nueve iconos. Estado mostró dos vistas distintas. En el perfil de prueba se veía una plata y una moto. |
 | Modos | Aceleración, freno y giro analógico en Tsukuba. Rival, fracaso y reintento en Desafío. |
-| Arcade en español | Los guiones cargaron **42 combinaciones distintas de circuito y moto** en 31 circuitos con 23 motos de cinco grupos de cilindrada. En Hong Kong se observó movimiento y un choque contra la barrera. Falta verificar vueltas y carreras completas. |
+| Arcade en español | Los guiones cargaron **45 combinaciones distintas de circuito y moto** en 31 circuitos con 26 motos de cinco grupos de cilindrada. En Hong Kong se observó movimiento y un choque contra la barrera. Falta verificar vueltas y carreras completas. |
 | Mando y rendimiento | Pruebas de conducción mediante guion. XInput detectado, pendiente verificar conducción física completa. En pista se han medido unos 7–12 campos/s. Quedan fallos de imagen, vídeo y sonido. |
 
 ## Compilar y ejecutar
@@ -37,7 +42,7 @@ El proyecto no distribuye el código generado del juego. El recompilador lo gene
 
 ## Progresión en español y verificación
 
-**Novato 6 sigue bloqueado.** Con una o dos platas en la tarjeta virtual, falla la misma comprobación de límites de memoria en `0x4F9BEC` pese a que el recurso de la lección está presente.
+La prueba posterior de Novato 6 llegó a la pista y a la pantalla de fracaso. Sigue pendiente verificar la medalla.
 
 Para revisar las trazas y capturas locales, ejecuta `./tools/Measure-ArcadeCoverage.ps1`. Cada combinación de circuito y moto seleccionada cuenta una sola vez, aunque varias posiciones del selector carguen el mismo modelo. Para ver Estado con una copia privada de una partida, ejecuta `./tools/Test-PalGarageMenus.ps1 -Estado -Pages 6 -SavedCard RUTA_A_LA_TARJETA`. Las seis capturas mostraron dos vistas distintas.
 

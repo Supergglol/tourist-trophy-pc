@@ -1,8 +1,14 @@
 // Execute the original EE routines directly, outside Session's service switch.
 static int checkPalServices(){
+    require(eeMultiply(0x3f800000,0x3fffffff)==0x3ffffffe);
+    require(eeMultiply(0x3fffffff,0x3f800000)==0x3fffffff);
+    uint32_t divFlags=0;
+    require(eeDivide(0x3f800000,0x3fffffff,divFlags)==0x3f000001);
+    require(eeDivide(0x3fffffff,0x3f800000,divFlags)==0x3fffffff);
     extern bool executeCatalog(Machine&),executeRace(Machine&),executeMenu(Machine&),
                 executeLive(Machine&),executeExtra(Machine&);
     Machine m;
+#include "pal_windows.inc"
     auto dispatch=[&]{
         return executeCore(m) || executePaths(m) || executeExtra(m) ||
                executeLive(m) || executeMenu(m) || executeRace(m) || executeCatalog(m);
@@ -69,6 +75,65 @@ static int checkPalServices(){
         }
     }
     Session session;
+#include "pal_tlb_tests.inc"
+#include "pal_deci_tests.inc"
+    {
+        const State saved=m;
+        static_cast<State&>(m)=State{};
+        Session kernel;
+        kernel.argv=1;
+        auto runKernel=[&](uint32_t pc){
+            m.pc=pc;m.lo[31]=0x100008;
+            for(unsigned i=0;i<512 && m.pc!=0x100008;++i)require(kernel.advance(m));
+            require(m.pc==0x100008 && m.lo[0]==0);
+        };
+        // Register the original handlers through SetSyscall before dispatch.
+        for(unsigned id:{110u,111u}){
+            m.lo[4]=id;m.lo[5]=sx(id==110?0x80074350u:0x800742a8u);
+            runKernel(0x4fe2e0);
+        }
+        // Check the original setter/getter at both ends of the extended OSD.
+        for(unsigned offset:{0u,1u,126u,127u,128u}){
+            m.store(0x2400,4,0x44332211);m.store(0x2500,4,0xffffffff);
+            for(unsigned id:{110u,111u}){
+                m.lo[3]=id;m.lo[4]=id==110?0x2400:0x2500;m.lo[5]=4;m.lo[6]=offset;
+                runKernel(id==110?0x4fe260:0x4fe270);
+            }
+            for(unsigned n=0;n<4;++n)
+                require(m.read(0x2500+n,1)==(offset+n<128?0x11*(n+1):255));
+        }
+        // Exercise the generated CP0 instructions, not just the host wrapper.
+        m.lo[4]=17;m.lo[5]=0;m.lo[6]=0x13200007;m.lo[7]=0x81;m.lo[8]=0xc1;
+        runKernel(0x800750c8);
+        require(m.lo[2]==17 && m.tlb[17][1]==0x13200007);
+        m.lo[4]=17;
+        for(unsigned j=0;j<4;++j)m.lo[5+j]=0x2600+4*j;
+        runKernel(0x80075108);
+        for(unsigned j=0;j<4;++j)require(m.read(0x2600+4*j,4)==m.tlb[17][j]);
+        m.lo[4]=0x13200009;m.lo[5]=0x2700;m.lo[6]=0x2704;m.lo[7]=0x2708;
+        runKernel(0x80075158);
+        require(m.lo[2]==17 && m.read(0x2704,4)==0x81);
+        m.lo[4]=0x43200009;
+        runKernel(0x80075158);
+        require(uint32_t(m.lo[2])==0xffffffffu);
+        // A non-aligned scratchpad mapping is rejected by the original SDK.
+        m.lo[4]=1;m.lo[29]=0x110000;
+        runKernel(0x800751a8);
+        require(uint32_t(m.lo[2])==0xffffffffu && m.lo[29]==0x110000);
+        // Follow JAL through KSEG0, checking that the return PC remains signed.
+        m.pc=0x80074000;m.lo[29]=0x110000;
+        require(kernel.advance(m) && m.pc==0x800741e8 && m.lo[31]==sx(0x80074020u));
+        // Stop at the replacement program's entry, without starting a game.
+        m.pc=0x4fdbb0;m.lo[4]=0x100008;m.lo[5]=0;m.lo[6]=2;m.lo[7]=0x80032000;
+        m.store(0x32000,4,0x33000);m.store(0x32004,4,0x33100);
+        m.wired=31;
+        require(kernel.advance(m) && m.pc==0x4fdbb4 && m.lo[3]==7);
+        kernel.eeBuffer=0x7700;
+        kernel.preparePalExec(m);
+        require(kernel.child && kernel.child->argv==0x32000 && kernel.child->eeBuffer==0x7700);
+        require(m.pc==0x100008 && !m.lo[31] && m.read(0x32004,4)==0x33100);
+        static_cast<State&>(m)=saved;
+    }
     for(unsigned install:{0x50732cu,0x5074ecu,0x4fe2e4u}){
         for(unsigned id:{90u,91u}){
             m.pc=install;m.lo[3]=116;m.lo[4]=id;m.lo[5]=id==90?0x507340:0x80076000;
@@ -92,6 +157,50 @@ static int checkPalServices(){
     };
     service(0x4fdf44,62,0,0x1ff8000);
     service(0x4fe3c4,127,0,0x2000000);
+    service(0x4fe3b4,126,0,0);
+    {
+        std::ifstream core("build/core-local.bin",std::ios::binary);
+        if(!core)core.open("core-local.bin",std::ios::binary);
+        if(core){
+            constexpr unsigned base=0x5a7e70;
+            core.seekg(4703980+base-0x57c600);
+            core.read(reinterpret_cast<char*>(m.ram.data()+base),39*16);
+            require(core.gcount()==39*16);
+            const auto first=m.tlb[0][1];
+            service(0x4fe3d4,130,0,39);
+            require(m.wired==31 && m.tlb[0][1]==first && m.palCp0[0]==38);
+            for(unsigned i=1;i<39;++i)
+                require(!std::memcmp(m.tlb[i],m.ram.data()+base+16*i,16));
+            for(unsigned i=39;i<48;++i)
+                require(!m.tlb[i][0] && m.tlb[i][1]==0xe0000000+(i-1)*0x2000 &&
+                        !m.tlb[i][2] && !m.tlb[i][3]);
+            std::cerr<<"_InitTLB slots 1..47 OK\n";
+        }else std::cerr<<"_InitTLB test skipped (no CORE cache)\n";
+    }
+    {
+        const auto video=m.video;
+        const auto reads=m.csrReads;
+        const auto fields=session.fieldsDelivered;
+        m.store(0x3100,8,0x1234567800000000ull);
+        m.store(0x3108,8,UINT64_MAX);
+        m.lo[5]=0x3108;
+        m.lo[4]=0x3100;
+        m.lo[3]=115;
+        m.lo[2]=0xdead;
+        m.pc=0x4fe2d4;
+        require(session.advance(m) && m.pc==0x4fe2d8 && m.lo[2]==0xdead);
+        require(!m.read(0x3100,4) && m.read(0x3108,8)==UINT64_MAX);
+        session.deliverField(m);
+        const auto csr=m.read(0x3108,8);
+        require(m.read(0x3100,8)==0x1234567800000001ull &&
+                csr==(m.video.csr()|(m.bus.finishPending?2ull:0ull)));
+        m.store(0x3100,4,0);
+        session.deliverField(m);
+        require(!m.read(0x3100,4) && m.read(0x3108,8)==csr && m.csrReads==reads+1);
+        m.video=video;
+        m.csrReads=reads;
+        session.fieldsDelivered=fields;
+    }
     session.idleIRQ=true;
     session.ipuHandler=0x100000;
     session.intcMask=0x25;
@@ -125,6 +234,7 @@ static int checkPalServices(){
                 transfer.sent==1 && transfer.eeBuffer==0x2200 &&
                 !std::memcmp(transfer.inbox.data(),m.ram.data()+0x2100,20));
     }
+#include "thread_services.inc"
     std::cout<<cases<<" service checks, "<<failures<<" differences\n";
     return failures?1:0;
 }

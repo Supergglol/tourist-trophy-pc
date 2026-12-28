@@ -134,6 +134,7 @@ int runPalDesktop(bool bootTest){
 #else
 #ifdef CORE_PASS
 #include "pal_services.hpp"
+#include "pal_caller_tests.inc"
 static int replayLesson(const char* path){
     auto m=std::make_unique<Machine>();
     auto session=std::make_unique<Session>();
@@ -195,6 +196,10 @@ static int replayLesson(const char* path){
 #endif
 int main(int argc,char** argv){
 #ifdef CORE_PASS
+    if(argc==2 && !std::strcmp(argv[1],"--pal-caller")){
+        try { return checkPalCaller(); }
+        catch(const std::exception& e){std::cerr<<e.what()<<std::endl;return 1;}
+    }
     if(argc==3 && !std::strcmp(argv[1],"--lesson-replay")){
         try { return replayLesson(argv[2]); }
         catch(const std::exception& e){std::cerr<<e.what()<<std::endl;return 1;}

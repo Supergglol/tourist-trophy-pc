@@ -11,6 +11,14 @@
 #include <bit>
 #include <cmath>
 struct GraphicsBus {
+    // Only the owning render loop may retain work over a VIF1 interrupt.
+    struct SceneWindow {
+        explicit SceneWindow(GraphicsBus&);
+        SceneWindow(const SceneWindow&)=delete;
+        ~SceneWindow() noexcept(false);
+        bool active=false;
+    };
+    static void sceneBarrier();
     using Bytes=std::span<const uint8_t>;
     std::array<uint8_t,4096> vu0{};
     std::array<uint8_t,4096> vu0Data{};
@@ -22,7 +30,7 @@ struct GraphicsBus {
     bool finishPending=false;
     std::vector<uint8_t> vram=std::vector<uint8_t>(4194304);
     unsigned pending=0,images=0,imageBytes=0;
-    static unsigned nibble4(unsigned base,unsigned stride,unsigned x,unsigned y){
+    static constexpr unsigned nibble4(unsigned base,unsigned stride,unsigned x,unsigned y){
         unsigned u=y/16%8,v=x/32%4;
         unsigned block=(u&1)+2*(v&1)+2*(u&2)+4*(v&2)+4*(u&4);
         unsigned b=base+32*(y/128*(stride/2)+x/128)+block;
@@ -77,6 +85,7 @@ struct GraphicsBus {
     // Split battle switches DISPFB2 to PSMCT16. These surfaces are
     // rendered directly into swizzled GS memory, outside the RGB mirror.
     const uint32_t* scanoutPixels(std::vector<uint32_t>& scratch) const{
+        sceneBarrier();
         const auto fb=display[9];
         unsigned page=fb&511;
         check(page==0 || page==160);
@@ -134,6 +143,21 @@ struct GraphicsBus {
             }
             check(((tag>>58)&3)==0);
             if(tag&(1ull<<46)){gs[0]=tag>>47&2047;stripCount=0;paired=false;}
+            // Packed STQ, RGBA, XYZF2 is the VU1 strip layout. Decode one
+            // complete vertex at a time, retaining the original ADC decision.
+            if(n==3 && (regs&0xfff)==0x412 && b.size()>=48*(tag&32767)){
+                for(unsigned i=0;i<(tag&32767);++i){
+                    auto v=take<std::array<uint64_t,6>>(b);
+                    gs[2]=v[0];
+                    gs[1]=(v[2]&255)|((v[2]>>24)&0xff00)|((v[3]&255)<<16)|
+                          ((v[3]>>8)&0xff000000)|(v[1]<<32);
+                    gs[4]=(v[4]&65535)|((v[4]>>16)&0xffff0000)|
+                          ((v[5]>>4&0xffffff)<<32)|((v[5]>>36&255)<<56);
+                    vertex(gs[4],!(v[5]&(1ull<<47)));
+                }
+                if(tag&32768)++packets;
+                continue;
+            }
             uint32_t packedQ=0x3f800000;
             for(unsigned i=0;i<(tag&32767)*n;i++){
                 unsigned reg=(regs>>(4*(i%n)))&15;
@@ -233,6 +257,37 @@ struct GraphicsBus {
         check(size && wl>=cl && (wl==cl || !cl));
         unsigned bytes=cl?count*width*size:0;
         check(b.size()>=((bytes+3)&~3u));
+        if(cl && !(op&16) && addr+count<=vuData.size() && (vifMode==0 || vifMode==2)){
+            // Fixed-size loads avoid a variable-size memcpy per component.
+            auto decode=[&]<typename T,unsigned N,bool delta>(){
+                for(unsigned i=0;i<count;++i){
+                    std::array<T,N> v;
+                    std::memcpy(v.data(),b.data()+sizeof(v)*i,sizeof(v));
+                    Quad q=vifRow;
+                    for(unsigned k=0;k<N;++k)q[k]=uint32_t(v[k]);
+                    if constexpr(N==2){q[2]=q[0];q[3]=q[1];}
+                    if constexpr(delta){
+                        for(unsigned k=0;k<4;++k)q[k]+=vifRow[k];
+                        vifRow=q;
+                    }
+                    vuData[addr+i]=q;
+                }
+            };
+            bool done=true;
+            if(!vifMode && op==0x6c)std::memcpy(vuData.data()+addr,b.data(),bytes);
+            else if(!vifMode && op==0x6e && (imm&0x4000))decode.template operator()<uint8_t,4,false>();
+            else if(!vifMode && op==0x65 && !(imm&0x4000))decode.template operator()<int16_t,2,false>();
+            else if(!vifMode && op==0x64)decode.template operator()<uint32_t,2,false>();
+            else if(!vifMode && op==0x68)decode.template operator()<uint32_t,3,false>();
+            else if(op==0x69 && !(imm&0x4000)){
+                if(vifMode)decode.template operator()<int16_t,3,true>();
+                else decode.template operator()<int16_t,3,false>();
+            }else if(op==0x6a && !(imm&0x4000)){
+                if(vifMode)decode.template operator()<int8_t,3,true>();
+                else decode.template operator()<int8_t,3,false>();
+            }else done=false;
+            if(done){b=b.subspan((bytes+3)&~3u);return;}
+        }
         for(unsigned i=0;i<count;++i){
             Quad src=vifRow;
             if(cl){

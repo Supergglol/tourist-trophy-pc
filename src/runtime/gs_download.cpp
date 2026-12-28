@@ -4,6 +4,7 @@
 // MADR and QWC describe the linear DMA destination in EE memory.
 void downloadGs32(const GraphicsBus& bus,std::span<uint32_t> regs,
                          std::span<uint8_t> ram,std::span<uint8_t> scratch){
+    GraphicsBus::sceneBarrier();
     auto check=[](bool ok){if(!ok)throw std::runtime_error("invalid GS readback");};
     check(regs.size()>=3 && (regs[0]&0x10d)==0x100 && bus.gs[0x53]==1);
     auto bitblt=bus.gs[0x50],pos=bus.gs[0x51],size=bus.gs[0x52];

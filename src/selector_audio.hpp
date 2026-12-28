@@ -1,18 +1,45 @@
 #pragma once
+#include <cstdint>
 #include <xaudio2.h>
 #pragma comment(lib,"xaudio2.lib")
 #pragma comment(lib,"ole32.lib")
 namespace selectorAudio {
-struct Voice { IXAudio2SourceVoice* source{}; std::vector<short> pcm; };
+struct Voice {
+    IXAudio2SourceVoice* source{};
+    std::vector<short> pcm;
+    void stop(){
+        if(source)source->DestroyVoice();
+        source=nullptr;
+    }
+};
 inline IXAudio2* engine{};
 inline IXAudio2MasteringVoice* master{};
 inline Voice voices[24];
+struct TrackVoice {
+    IXAudio2SourceVoice* source{};
+    std::vector<short> pcm;
+    const uint8_t* sample{};
+    size_t encodedBytes{};
+    void stop(){
+        if(source)source->DestroyVoice();
+        source=nullptr;sample=nullptr;encodedBytes=0;
+    }
+};
+inline TrackVoice tracks[24];
+// DMA can replace a live sample without changing its address. Check the
+// decoded byte range only, not the entire bank following its start.
+inline void invalidate(const uint8_t* dst,size_t bytes){
+    if(!dst || !bytes)return;
+    const auto write=reinterpret_cast<uintptr_t>(dst);
+    for(auto& t:tracks)if(t.sample){
+        const auto first=reinterpret_cast<uintptr_t>(t.sample);
+        if(write>=first?write-first<t.encodedBytes:first-write<bytes)t.stop();
+    }
+}
 inline bool comOwned=false;
 inline void close(){
-    for(auto& voice:voices)if(voice.source){
-        voice.source->DestroyVoice();
-        voice.source=nullptr;
-    }
+    for(auto& track:tracks)track.stop();
+    for(auto& voice:voices)voice.stop();
     if(master){master->DestroyVoice();master=nullptr;}
     if(engine){engine->Release();engine=nullptr;}
     if(comOwned){CoUninitialize();comOwned=false;}
@@ -29,8 +56,56 @@ inline bool openMixer(){
     }
     return true;
 }
+// The game sends the active voices repeatedly, including changes in pitch.
+// Keep the voice running while the same sample is selected.
+inline void track(unsigned id,const uint8_t* src,size_t size,unsigned pitch,int left,int right){
+    if(id>=24)return;
+    auto& t=tracks[id];
+    if(!src || pitch<4 || pitch>0x3fff){t.stop();return;}
+    voices[id].stop();
+    const bool start=src!=t.sample;
+    if(start){
+        t.stop();
+        t.pcm.clear();
+        static constexpr int co[][2]={{0,0},{60,0},{115,-52},{98,-55},{122,-60}};
+        int a=0,b=0;
+        unsigned loop=0,flags=0;
+        for(size_t p=0;p+16<=size;p+=16){
+            unsigned filter=src[p]>>4,shift=src[p]&15;
+            flags=src[p+1];
+            if(filter>4 || shift>12 || flags>7)return;
+            if(flags&4)loop=unsigned(t.pcm.size()/2);
+            for(unsigned i=0;i<28;i++){
+                int v=src[p+2+i/2]>>(4*(i&1))&15;
+                int x=((v>=8?v-16:v)*4096>>shift)+((a*co[filter][0]+b*co[filter][1]+32)>>6);
+                b=a;a=std::clamp(x,-32768,32767);
+                t.pcm.push_back(short(a));t.pcm.push_back(short(a));
+            }
+            if(flags&1)break;
+        }
+        if(!(flags&1) || t.pcm.empty() || !openMixer())return;
+        WAVEFORMATEX fmt{WAVE_FORMAT_PCM,2,48000,192000,4,16,0};
+        if(FAILED(engine->CreateSourceVoice(&t.source,&fmt,0,4.f)))return;
+        XAUDIO2_BUFFER buf{};
+        buf.AudioBytes=UINT32(t.pcm.size()*sizeof(short));
+        buf.pAudioData=reinterpret_cast<const BYTE*>(t.pcm.data());
+        if(flags&2){
+            buf.LoopBegin=loop;
+            buf.LoopLength=unsigned(t.pcm.size()/2)-loop;
+            buf.LoopCount=XAUDIO2_LOOP_INFINITE;
+        }else buf.Flags=XAUDIO2_END_OF_STREAM;
+        if(FAILED(t.source->SubmitSourceBuffer(&buf))){t.stop();return;}
+        t.sample=src;
+        t.encodedBytes=t.pcm.size()/56*16;
+    }
+    float gain[]={left/16384.f,right/16384.f};
+    if(FAILED(t.source->SetChannelVolumes(2,gain)) ||
+       FAILED(t.source->SetFrequencyRatio(pitch/4096.f))){t.stop();return;}
+    if(start && FAILED(t.source->Start()))t.stop();
+}
 inline void play(unsigned id,const uint8_t* src,size_t size,int pitch,int left,int right){
-    if(id>=24 || pitch<=0 || pitch>65535)return;
+    if(id>=24 || !src || pitch<=0 || pitch>65535)return;
+    tracks[id].stop();
     static constexpr int co[][2]={{0,0},{60,0},{115,-52},{98,-55},{122,-60}};
     std::vector<int> samples;
     int a=0,b=0;
@@ -48,10 +123,7 @@ inline void play(unsigned id,const uint8_t* src,size_t size,int pitch,int left,i
     if(!openMixer())return;
     auto& voice=voices[id];
     // DestroyVoice waits for reads of the old PCM to finish before reuse.
-    if(voice.source){
-        voice.source->DestroyVoice();
-        voice.source=nullptr;
-    }
+    voice.stop();
     {
         auto& pcm=voice.pcm;pcm.clear();
         int peak=0;
@@ -71,6 +143,7 @@ inline void play(unsigned id,const uint8_t* src,size_t size,int pitch,int left,i
         buffer.pAudioData=reinterpret_cast<const BYTE*>(pcm.data());
         if(SUCCEEDED(hr))hr=voice.source->SubmitSourceBuffer(&buffer);
         if(SUCCEEDED(hr))hr=voice.source->Start();
+        if(FAILED(hr))voice.stop();
         std::cerr<<"Selector audio frames "<<pcm.size()/2<<" peak "<<peak<<" voice "<<id<<" XAudio2 "<<hr<<"\n";
     }
 }

@@ -5,6 +5,12 @@
 struct PalVideo {
     using ns=std::chrono::nanoseconds;
     static constexpr ns period=std::chrono::milliseconds(20);
+    // A scanout may span more than one PAL field. Rebase at a machine
+    // transition instead of waiting for an unsigned counter to wrap.
+    static constexpr ns scanoutInterval(uint64_t previous,uint64_t current){
+        return current>previous && current-previous<=50
+            ? period*static_cast<int64_t>(current-previous) : ns::zero();
+    }
     ns phase{};
     uint64_t fields=0,mask=0;
     bool frameMode=false,pending=false,interlaced=true,configured=false;

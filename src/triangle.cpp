@@ -1,4 +1,9 @@
 #include <cfloat>
+#include <emmintrin.h>
+#include <bitset>
+#include <semaphore>
+#include <thread>
+#include <memory>
 #include <iostream>
 #include <sstream>
 #include <fstream>
@@ -12,6 +17,24 @@
 #include "selector_hd.hpp"
 #include <chrono>
 namespace {
+// PSMT4 page offsets separate into two axes with one shared XOR bit.
+constexpr auto nibbleAxes=[]{
+    std::array<std::array<unsigned,128>,2> axes{};
+    for(unsigned i=0;i<128;++i){
+        axes[0][i]=GraphicsBus::nibble4(0,0,i,0);
+        axes[1][i]=GraphicsBus::nibble4(0,0,0,i);
+    }
+    return axes;
+}();
+inline constexpr unsigned sample4(unsigned base,unsigned stride,unsigned x,unsigned y){
+    return base*512+16384*((y>>7)*(stride>>1)+(x>>7))+
+           (nibbleAxes[0][x&127]^nibbleAxes[1][y&127]);
+}
+static_assert([]{
+    for(unsigned y=0;y<128;++y)for(unsigned x=0;x<128;++x)
+        if(sample4(0,0,x,y)!=GraphicsBus::nibble4(0,0,x,y))return false;
+    return true;
+}());
 // CSM1 rearranges index bits before the 32-bit GS block swizzle.
 // Only cache offsets. The game can rewrite palette contents between draws.
 const auto clut32=[]{
@@ -30,8 +53,64 @@ const auto column32=[]{
 }();
 
 // One VIF packet can contain thousands of tiny strips. Keep submission
-// order within each row band. Never carry work past a DMA boundary.
-thread_local void (*finishBands)()=nullptr;
+// order within each row band. A VIF interrupt can split a single DMA stream.
+thread_local GraphicsBus* sceneOwner=nullptr;
+thread_local bool sceneBatch=false;
+thread_local std::bitset<512> scenePages;
+struct RenderTimer {
+    using Clock=std::chrono::steady_clock;
+    static inline const bool enabled=std::getenv("TT_RENDER_COST")!=nullptr;
+    unsigned state;
+    Clock::time_point start;
+    explicit RenderTimer(unsigned id):state(id){if(enabled)start=Clock::now();}
+    ~RenderTimer(){
+        if(!enabled)return;
+        auto us=std::chrono::duration_cast<std::chrono::microseconds>(Clock::now()-start).count();
+        if(us>=25)std::fprintf(stderr,"render %x %lld\n",state,(long long)us);
+    }
+};
+// One ordered consumer. Only copied draw state and the two GS memory
+// surfaces cross this boundary, never the EE state or a live VIF span.
+struct DrawWorker {
+    std::binary_semaphore ready{0},done{0};
+    std::function<void()> task;
+    std::exception_ptr error;
+    gsCompute::Counters counts{};
+    bool pending=false;
+    std::thread thread;
+    DrawWorker():thread([this]{
+        for(;;){
+            ready.acquire();
+            if(!task)return;
+            gsCompute::counters={};
+            try{task();}catch(...){error=std::current_exception();}
+            counts=gsCompute::counters;
+            done.release();
+        }
+    }){}
+    void submit(std::function<void()> fn){
+        task=std::move(fn);
+        pending=true;
+        ready.release();
+    }
+    void wait(){
+        if(!pending)return;
+        done.acquire();
+        pending=false;
+        gsCompute::counters.completed+=counts.completed;
+        gsCompute::counters.triangles+=counts.triangles;
+        gsCompute::counters.failed+=counts.failed;
+        if(error){auto p=error;error=nullptr;std::rethrow_exception(p);}
+    }
+    ~DrawWorker(){
+        if(pending)done.acquire();
+        task={};
+        ready.release();
+        thread.join();
+    }
+};
+thread_local DrawWorker* worker=nullptr;
+thread_local void (*finishBands)(bool)=nullptr;
 thread_local bool batching=false;
 struct PendingStrips {
     gsCompute::Batch batch{};
@@ -45,16 +124,24 @@ struct PendingStrips {
     }
 };
 thread_local PendingStrips strips;
-void drainBands(){
-    if(auto finish=finishBands){finishBands=nullptr;finish();}
+void drainBands(bool overlap=false){
+    if(worker)worker->wait();
+    sceneBatch=false;
+    if(auto finish=finishBands){finishBands=nullptr;finish(overlap && worker && !strips.end);}
     if(strips.end)strips.flush();
 }
 struct PacketBands {
-    explicit PacketBands(bool active){batching=active;}
+    GraphicsBus& bus;
+    PacketBands(GraphicsBus& g,bool active):bus(g){
+        if((sceneBatch || worker) && (!active || sceneOwner!=&bus))drainBands();
+        batching=active;
+    }
     ~PacketBands() noexcept(false){
         batching=false;
-        if(std::uncaught_exceptions()){finishBands=nullptr;strips.end=0;strips.even=false;strips.fallback.clear();return;}
-        drainBands();
+        if(std::uncaught_exceptions()){finishBands=nullptr;sceneBatch=false;strips.end=0;strips.even=false;strips.fallback.clear();return;}
+        bool more=sceneOwner==&bus && bus.vif1IRQ && !bus.vif1Tail.empty();
+        if(more && sceneBatch)return;
+        drainBands(more);
     }
 };
 struct DrawProfile {
@@ -78,7 +165,9 @@ struct DrawProfile {
     DrawProfile(unsigned flip,const uint64_t* g){
         if(!enabled)return;
         if(flip!=last){flush();last=flip;}
-        if(flip!=1850 && flip!=2100 && flip!=1650 && flip!=2249)return;
+        static const auto selected=std::getenv("TT_DRAW_FIELD");
+        static const unsigned field=selected?unsigned(std::strtoul(selected,nullptr,10)):0;
+        if(selected?flip!=field:(flip!=1850 && flip!=2100 && flip!=1650 && flip!=2249))return;
         // Standalone replay ends without advancing to another field.
         static const int onExit=std::atexit(flush);
         (void)onExit;
@@ -128,7 +217,34 @@ void traceDraw(GraphicsBus& g,uint64_t xy,unsigned op,GraphicsBus::Bytes data={}
     if(!data.empty())write(data.data(),data.size());
 }
 }
+GraphicsBus::SceneWindow::SceneWindow(GraphicsBus& bus){
+    if(!sceneOwner && !std::getenv("TT_REPLAY_FLIP") &&
+       (std::getenv("TT_GPU_CHAIN") || std::getenv("TT_DRAW_THREAD"))){
+        if(std::getenv("TT_DRAW_THREAD")){
+            worker=new DrawWorker;
+        }
+        sceneOwner=&bus;
+        active=true;
+    }
+}
+GraphicsBus::SceneWindow::~SceneWindow() noexcept(false){
+    if(!active)return;
+    sceneOwner=nullptr;
+    // Join before process shutdown, outside Windows' TLS loader lock.
+    std::unique_ptr<DrawWorker> activeWorker(worker);
+    worker=nullptr;
+    if(std::uncaught_exceptions()){
+        if(activeWorker)try{activeWorker->wait();}catch(...){}
+        finishBands=nullptr;sceneBatch=false;return;
+    }
+    if(activeWorker)activeWorker->wait();
+    drainBands();
+}
+void GraphicsBus::sceneBarrier(){
+    if(sceneBatch || worker)drainBands();
+}
 void GraphicsBus::vertex(uint64_t xy,bool kick){
+        if((sceneBatch || worker) && (sceneOwner!=this || !batching))drainBands();
         if(gs[0]&0x200){
             // Present the selected GS context to the shared rasterizer.
             auto swapContext=[&]{
@@ -157,8 +273,10 @@ void GraphicsBus::vertex(uint64_t xy,bool kick){
             return;
         }
         if(!paired){first=xy;uv0=gs[0]&256?gs[3]:gs[2];paired=true;return;}
+        if(worker)worker->wait();
         paired=false;
         if(!kick)return;
+        RenderTimer spriteCost(0x20000+unsigned(gs[0]));
         auto frame=gs[0x4c],off=gs[0x18],tex=gs[6];
         unsigned page=frame&511;
         // The first CORE list clears all 512 GS pages as a 1024x1024 PSMCT32 surface.
@@ -295,7 +413,7 @@ void GraphicsBus::vertex(uint64_t xy,bool kick){
                         auto value=std::getenv("TT_GPU");
                         return value && std::strcmp(value,"1")==0;
                     }();
-                    if(gpu && batching && (!lightPass || x1-x0==32)){
+                    if((gpu || shadePass || alphaZ) && batching && (!lightPass || x1-x0==32)){
                         using namespace gsCompute;
                         unsigned op=alphaZ?AlphaZ:shadePass?Shade:copyZ?CopyZ:output?Output:Light;
                         unsigned offset=field?v0/16+((off>>32)==0x7808):0;
@@ -317,12 +435,38 @@ void GraphicsBus::vertex(uint64_t xy,bool kick){
                             strips.fallback.push_back(cpu);
                             strips.end=x1;
                             if(x1==640){
-                                if(op==Output && !offset){
+                                if(gpu && op==Output && !offset){
                                     strips.even=true;
                                     triangles+=2;++sprites;return;
                                 }
                                 if(strips.even)b.pass=BothFields;
-                                if(dispatch(b,vram.data(),rgb.data())){
+                                // A complete 640x512 surface occupies 160 whole GS pages.
+                                // Shade in place, avoiding a GPU round trip for this pass.
+                                if(shadePass){
+                                    auto base=vram.data()+240*8192;
+                                    for(unsigned i=0;i<640*512*4;i+=16){
+                                        auto p=reinterpret_cast<__m128i*>(base+i);
+                                        auto t=_mm_subs_epu8(_mm_loadu_si128(p),_mm_set1_epi8(1));
+                                        // floor(127*v/128) = max(v-1,0) - (v>128).
+                                        auto c=_mm_add_epi8(t,_mm_cmpgt_epi8(_mm_setzero_si128(),t));
+                                        _mm_storeu_si128(p,_mm_or_si128(_mm_and_si128(c,_mm_set1_epi32(0xffffff)),
+                                                                        _mm_set1_epi32(INT32_MIN)));
+                                    }
+                                    strips.end=0;strips.even=false;strips.fallback.clear();
+                                }else if(alphaZ){
+                                    // The depth layout permutes 2 KiB blocks within a GS page.
+                                    const auto value=_mm_set1_epi32(int(z));
+                                    const auto mask=_mm_set1_epi32(0xffffff);
+                                    for(unsigned i=0;i<640*512*4;i+=16){
+                                        auto src=reinterpret_cast<const __m128i*>(vram.data()+240*8192+i);
+                                        auto dst=reinterpret_cast<__m128i*>(vram.data()+80*8192+(i^6144));
+                                        auto skip=_mm_cmpeq_epi32(_mm_srli_epi32(_mm_loadu_si128(src),24),_mm_setzero_si128());
+                                        auto write=_mm_andnot_si128(skip,mask);
+                                        auto old=_mm_loadu_si128(dst);
+                                        _mm_storeu_si128(dst,_mm_or_si128(_mm_and_si128(write,value),_mm_andnot_si128(write,old)));
+                                    }
+                                    strips.end=0;strips.even=false;strips.fallback.clear();
+                                }else if(dispatch(b,vram.data(),rgb.data())){
                                     strips.end=0;strips.even=false;strips.fallback.clear();
                                 }else strips.flush();
                             }
@@ -432,6 +576,31 @@ void GraphicsBus::vertex(uint64_t xy,bool kick){
             // texture reads must see the clear in local memory.
             check(gs[0]==6 && (gs[0x47]==0x30000 || !gs[0x47]));
             const uint32_t mask=uint32_t(frame>>32)|(local24?0xff000000u:0u),fill=uint32_t(gs[1])&~mask;
+            // A full 64x32 GS page covers every word once. The Z layout's
+            // XOR permutes those words but cannot change a constant fill.
+            const bool writeDepth=gs[0x47]==0x30000 && !(gs[0x4e]>>32&1);
+            const unsigned zPage=gs[0x4e]&511,zFormat=gs[0x4e]>>24&15;
+            const unsigned distance=page>zPage?page-zPage:zPage-page;
+            if(x1-x0==64 && !(x0&63) && !((y0|y1)&31) && y1>y0 &&
+               (!writeDepth || (zFormat<=1 &&
+                (distance%pitch || distance>=unsigned((y1-y0)/32)*pitch)))){
+                auto clearPage=[&](unsigned index,uint32_t keep,uint32_t bits){
+                    check(index<512);
+                    auto dst=vram.data()+8192*index;
+                    if(!keep && !bits){std::memset(dst,0,8192);return;}
+                    auto m=_mm_set1_epi32(int(keep)),v=_mm_set1_epi32(int(bits&~keep));
+                    for(unsigned i=0;i<8192;i+=16){
+                        auto ptr=reinterpret_cast<__m128i*>(dst+i);
+                        _mm_storeu_si128(ptr,_mm_or_si128(v,_mm_and_si128(m,_mm_loadu_si128(ptr))));
+                    }
+                };
+                for(int y=y0;y<y1;y+=32){
+                    unsigned index=pitch*(y/32)+x0/64;
+                    clearPage(page+index,mask,fill);
+                    if(writeDepth)clearPage(zPage+index,zFormat?0xff000000u:0u,uint32_t(xy>>32));
+                }
+                return;
+            }
             for(int y=y0;y<y1;++y)for(int x=x0;x<x1;++x){
                 auto* dst=vram.data()+byte32(page*32,pitch,x,y);
                 uint32_t pixel;
@@ -604,13 +773,13 @@ void GraphicsBus::triangle(Vertex a,Vertex b,Vertex c){
         const auto smallSurface=local16;
         const auto maskedDepth=alphaDepth;
         const auto copyState=fixedCopy;
-        constexpr bool road=path==1,post=path==2;
-        const bool local=road || post || localState;
-        const unsigned format=road?20:post?19:formatState;
-        const auto primReg=road?0x3cull:primitiveState;
-        const unsigned blend=road?0:post?0x68:blendState;
-        const unsigned test=road?0x5820d:testState;
-        const bool textured=road || post || textureState;
+        constexpr bool road=path==1,post=path==2,solidFog=path==3,alphaFog=path==4;
+        const bool local=road || post || solidFog || alphaFog || localState;
+        const unsigned format=(road || alphaFog)?20:post?19:formatState;
+        const auto primReg=road?0x3cull:solidFog?0x2cull:alphaFog?0x7cull:primitiveState;
+        const unsigned blend=(road || solidFog)?0:post?0x68:alphaFog?0x44:blendState;
+        const unsigned test=(road || solidFog)?0x5820d:alphaFog?0x5820c:testState;
+        const bool textured=!solidFog && (road || post || alphaFog || textureState);
         const bool half=path==0 && halfState;
         const bool high4=path==0 && indexedHigh;
         const bool movie=path==0 && movieState;
@@ -747,9 +916,10 @@ void GraphicsBus::triangle(Vertex a,Vertex b,Vertex c){
                 auto coord=[&](unsigned axis){
                     unsigned shift=axis*32,size=1u<<(tex>>(26+4*axis)&15);
                     auto uv=[&](Vertex v){return fixed?double(v.st>>(16*axis)&16383)/16:real(v.st>>shift)*size;};
-                    double f=std::floor(mix(uv(a),uv(b),uv(c))/div);
+                    double f=mix(uv(a),uv(b),uv(c))/div;
                     check(std::isfinite(f));
                     unsigned mode=(clampReg>>(axis*2))&3;
+                    if(mode==0 || mode==3)f=std::floor(f);
                     if(!mode)return unsigned(int(f>=-2147483648. && f<2147483648. ? f : std::fmod(f,double(size))))&(size-1);
                     int lo=mode==1?0:int(clampReg>>(4+20*axis)&1023);
                     int hi=mode==1?int(size-1):int(clampReg>>(14+20*axis)&1023);
@@ -770,7 +940,7 @@ void GraphicsBus::triangle(Vertex a,Vertex b,Vertex c){
                     // High formats address a 32-bit texel, then select bits
                     // 24..27 or 28..31. The palette is the same as PSMT4.
                     auto pos=high4 ? 2*(byte32(tex&16383,tex>>14&63,coord(0),coord(1))+3)+(format==44)
-                                   : nibble4(tex&16383,tex>>14&63,coord(0),coord(1));
+                                   : sample4(tex&16383,tex>>14&63,coord(0),coord(1));
                     unsigned index=(vram.at(pos/2)>>((pos&1)*4))&15;
                     unsigned palette=tex>>56&(half?31:15);
                     // TEX2 can load a 256-entry CSM1 CLUT before TEX0 selects
@@ -820,11 +990,11 @@ void GraphicsBus::triangle(Vertex a,Vertex b,Vertex c){
             if(!writeColor || (frame>>32)==0xffffffffu)continue;
             const int alpha=(blend>>4&3)==2?int(alphaReg>>32&255):(blend>>4&3)==1?(local?int(pixel>>24):128):sourceAlpha;
             if(blend==0x44 && !alpha && !(local && writeAlpha))continue;
+            const int fog=(primReg&32)?std::clamp(int(mix(a.xy>>56,b.xy>>56,c.xy>>56)),0,255):0;
             for(unsigned k=0;k<3;++k){
                 unsigned shift=local?8*k:16-8*k;
                 int src=channel(k),old=dst>>shift&255;
                 if(primReg&32){
-                    int fog=std::clamp(int(mix(a.xy>>56,b.xy>>56,c.xy>>56)),0,255);
                     src=(src*fog+int(fogReg>>(8*k)&255)*(255-fog))/255;
                 }
                 auto term=[&](unsigned pos){unsigned sel=(blend>>pos)&3;return sel==0?src:sel==1?old:0;};
@@ -846,9 +1016,14 @@ void GraphicsBus::triangle(Vertex a,Vertex b,Vertex c){
         };
         const bool roadState=local && !local16 && primReg==0x3c && format==20 && !half && test==0x5820d;
         const bool postState=local && fixedCopy && format==19 && blend==0x68;
+        const bool solidFogState=local && !local16 && primReg==0x2c && test==0x5820d;
+        const bool alphaFogState=local && !local16 && primReg==0x7c && format==20 &&
+                                 !half && blend==0x44 && test==0x5820c;
         auto rows=[=](int start,int step,int end){
             if(roadState)raster.template operator()<1>(start,step,end);
             else if(postState)raster.template operator()<2>(start,step,end);
+            else if(solidFogState)raster.template operator()<3>(start,step,end);
+            else if(alphaFogState)raster.template operator()<4>(start,step,end);
             else raster.template operator()<0>(start,step,end);
         };
         // A GS row can run independently only when the color, depth and
@@ -896,9 +1071,14 @@ void GraphicsBus::triangle(Vertex a,Vertex b,Vertex c){
                 return (last<=page || first>=page+pages) &&
                        (!scene || last<=depthBase || first>=depthBase+pages);
             };
-            unsigned tx=wrap==10?umax:umask,ty=wrap==10?vmax:vmask;
+            const unsigned modeU=wrap&3,modeV=wrap>>2;
+            const bool region=(modeU==0 || (modeU==2 && umin<=umax)) &&
+                              (modeV==0 || (modeV==2 && vmin<=vmax));
+            unsigned tx=modeU==2?umax:umask,ty=modeV==2?vmax:vmask;
             unsigned end=base+((ty/32)*(tex>>14&63))+tx/64+2;
-            if(page+pages<=512 && (!textured || (scene && base>=(compact?272:240+pages)) || ((wrap==0 || wrap==10) && external(base,end)))){
+            // PSMT4 uses 128x128 pages and TBW in units of 64 pixels.
+            if(format==20)end=base+(ty/128)*((tex>>14&63)/2)+tx/128+1+unsigned((tex&31)!=0);
+            if(page+pages<=512 && (!textured || (scene && base>=(compact?272:240+pages)) || (region && external(base,end)))){
                 if(!textured || !indexed || external(clut,clut+3)){
                     static thread_local unsigned target;
                     unsigned key=page|(unsigned(scene)<<9)|(unsigned(tall)<<10)|(unsigned(compact)<<11);
@@ -915,28 +1095,78 @@ void GraphicsBus::triangle(Vertex a,Vertex b,Vertex c){
                             w>=1e-20 && w<=1e20 && std::abs(real(v.st)*(umask+1))<w*1e8 &&
                             std::abs(real(v.st>>32)*(vmask+1))<w*1e8;
                     };
-                    // Leave subpixel primitives on the reference path at texture seams.
-                    bool send=gpuRoad && scene && roadState && !wrap && !(frame>>32) &&
-                        depthReg==(0x1000000u+depthBase) && end<=512 && clut+3<=512 &&
-                        external(base,end) && area>=512 && area<=INT32_MAX && valid(p,a) && valid(q,b) && valid(r,c);
+                    // Region clamps are encoded independently per axis.
+                    static const bool regionRoad=std::getenv("TT_GPU_REGION_ROADS")!=nullptr;
+                    static const bool extended=std::getenv("TT_GPU_SCENE")!=nullptr;
+                    const bool solid=extended && solidFogState;
+                    const bool alpha=extended && alphaFogState && (frame>>32)==0xff000000;
+                    const bool red=extended && primReg==0x3c && test==0x5820c &&
+                                   format==20 && !half && (frame>>32)==0xffffff00;
+                    const bool opaque=roadState || (extended && primReg==0x3c &&
+                                      format==20 && !half && test==0x5800d);
+                    const auto depthState=0x1000000ull+depthBase;
+                    bool send=gpuRoad && scene && area<=INT32_MAX &&
+                        ((!(frame>>32) && depthReg==depthState && (solid || opaque)) ||
+                         ((alpha || red) && depthReg==(depthState|(1ull<<32)))) &&
+                        (solid || ((!wrap || (regionRoad && wrap==10) || extended) && region &&
+                         end<=512 && clut+3<=512 && external(base,end) && (extended || area>=512))) &&
+                        valid(p,a) && valid(q,b) && valid(r,c);
                     if(send)key|=4096;
-                    if(key!=target){drainBands();target=key;}
+                    if(key!=target){drainBands(sceneOwner==this);target=key;}
                     struct Job{int lo,hi;decltype(rows) draw;};
                     static thread_local std::vector<Job> jobs;
                     static thread_local std::array<std::vector<unsigned>,12> queues;
                     if(!finishBands){
+                        sceneBatch=send && sceneOwner==this && std::getenv("TT_GPU_CHAIN");
+                        if(sceneBatch){
+                            scenePages.reset();
+                            for(unsigned i=0;i<pages;++i){
+                                scenePages.set(page+i);
+                                scenePages.set(depthBase+i);
+                            }
+                        }
                         jobs.clear();
                         roads.clear();
                         memory=vram.data();
                         for(auto& queue:queues)queue.clear();
-                        finishBands=[]{
-                            auto& work=jobs;
+                        finishBands=[](bool overlap){
+                            auto execute=[](auto& work,auto& lists,auto& roads,unsigned target,uint8_t* memory){
+                            RenderTimer render(0x10000+target);
+                            static const bool trace=std::getenv("TT_TRACE_BANDS")!=nullptr;
+                            if(trace)std::fprintf(stderr,"bands %u %zu %zu\n",target,work.size(),roads.size());
                             if(roads.size()>=64 && std::getenv("TT_VERIFY_ROADS")){
                                 std::vector<uint8_t> copy(memory,memory+4194304);
+                                const bool bisect=std::getenv("TT_BISECT_ROADS")!=nullptr;
+                                std::vector<uint8_t> initial;
+                                if(bisect)initial=copy;
                                 if(gsCompute::roads(roads,target&2048?2:10,target&2048?16:target&1024?160:80,copy.data())){
                                     for(auto& job:work)job.draw(job.lo,1,job.hi);
                                     auto pos=std::mismatch(copy.begin(),copy.end(),memory).first-copy.begin();
                                     std::fprintf(stderr,"road %zu key %u %s\n",roads.size(),target,pos<4194304?"diff":"ok");
+                                    if(pos<4194304 && bisect){
+                                        auto gpu=copy[pos];
+                                        // Locate a divergent prefix without changing the reference output.
+                                        std::vector<uint8_t> result(memory,memory+4194304);
+                                        size_t lo=0,hi=roads.size();
+                                        while(lo+1<hi){
+                                            auto mid=(lo+hi)/2;
+                                            copy=initial;
+                                            if(!gsCompute::roads(std::span(roads).first(mid),target&2048?2:10,
+                                                target&2048?16:target&1024?160:80,copy.data()))break;
+                                            std::memcpy(memory,initial.data(),initial.size());
+                                            for(size_t i=0;i<mid;++i)work[i].draw(work[i].lo,1,work[i].hi);
+                                            if(std::memcmp(copy.data(),memory,initial.size()))hi=mid;
+                                            else lo=mid;
+                                        }
+                                        auto& t=roads[hi-1];
+                                        std::fprintf(stderr,"first GPU %u tri %d,%d,%u %d,%d,%u %d,%d,%u\n",
+                                            unsigned(gpu),int(t[0]),int(t[1]),t[2]&0xffffff,int(t[8]),int(t[9]),t[10]&0xffffff,
+                                            int(t[16]),int(t[17]),t[18]&0xffffff);
+                                        std::fprintf(stderr,"prefix %zu area %u box %u %u %u %u state %x uv %x %x at %lld values %u %u\n",
+                                            hi,t[28],t[24],t[25],t[26],t[27],t[31],t[15],t[23],
+                                            (long long)pos,unsigned(result[pos]),unsigned(initial[pos]));
+                                        std::memcpy(memory,result.data(),result.size());
+                                    }
                                     work.clear();return;
                                 }
                             }
@@ -944,7 +1174,6 @@ void GraphicsBus::triangle(Vertex a,Vertex b,Vertex c){
                                gsCompute::roads(roads,target&2048?2:10,target&2048?16:target&1024?160:80,memory)){
                                 work.clear();return;
                             }
-                            auto& lists=queues;
                             std::array<int,12> bands;
                             std::iota(bands.begin(),bands.end(),0);
                             std::array<std::exception_ptr,12> errors{};
@@ -959,9 +1188,26 @@ void GraphicsBus::triangle(Vertex a,Vertex b,Vertex c){
                             });
                             work.clear();
                             for(auto& error:errors)if(error)std::rethrow_exception(error);
+                            };
+                            if(overlap && jobs.size()>=64){
+                                // Swap buffers instead of copying closures or command lists.
+                                static thread_local std::vector<Job> back;
+                                static thread_local decltype(queues) bins;
+                                static thread_local decltype(roads) commands;
+                                jobs.swap(back);
+                                queues.swap(bins);
+                                roads.swap(commands);
+                                worker->submit([execute,w=&back,b=&bins,r=&commands,t=target,m=memory]{
+                                    execute(*w,*b,*r,t,m);
+                                });
+                            }else execute(jobs,queues,roads,target,memory);
                         };
                     }
                     if(send){
+                        if(sceneBatch && !solid){
+                            for(unsigned i=base;i<end;++i)scenePages.set(i);
+                            for(unsigned i=clut;i<clut+3;++i)scenePages.set(i);
+                        }
                         gsCompute::Road t{};
                         auto put=[&](int i,Point pt,Vertex v){
                             t[i]=unsigned(pt.x);t[i+1]=unsigned(pt.y);t[i+2]=unsigned(v.xy>>32);
@@ -969,10 +1215,14 @@ void GraphicsBus::triangle(Vertex a,Vertex b,Vertex c){
                             t[i+6]=unsigned(v.rgba>>32);
                         };
                         put(0,p,a);put(8,q,b);put(16,r,c);
-                        t[7]=unsigned(fogReg);
+                        t[7]=(unsigned(fogReg)&0xffffff)|((test>>4&255)<<24);
+                        if(modeU==2)t[15]=0x80000000u|(umax<<10)|umin;
+                        if(modeV==2)t[23]=0x80000000u|(vmax<<10)|vmin;
                         t[24]=x0;t[25]=x1;t[26]=y0;t[27]=y1;t[28]=unsigned(area);
                         t[29]=unsigned(tex);t[30]=unsigned(tex>>32);
                         t[31]=unsigned(tex>>37&16383)|unsigned(tex>>56&15)<<16;
+                        // Bits 20..21 encode the verified framebuffer/depth state.
+                        t[31]|=(solid?1u:alpha?2u:red?3u:0u)<<20;
                         if((tex2Reg>>20&63)==19 && (tex2Reg>>61) && !(tex>>61) &&
                             ((tex2Reg^tex)&(0x7ffffull<<37))==0)t[31]|=0x8000;
                         roads.push_back(t);
@@ -986,6 +1236,7 @@ void GraphicsBus::triangle(Vertex a,Vertex b,Vertex c){
             }
         }
         drainBands();
+        RenderTimer render(unsigned(primReg)|(format<<10));
         if(!serial && independent
            && (x1-x0+1)*(y1-y0+1)>=8192 && y1-y0>=16){
             std::array<int,12> lanes;
@@ -1094,15 +1345,23 @@ void GraphicsBus::run7aa(){
 }
 
 void GraphicsBus::upload(Bytes data){
-        drainBands();
-        traceDraw(*this,data.size(),2,data);
-        GsTiming timer(flips,1);
         unsigned base=(gs[0x50]>>32)&16383,w=gs[0x52]&4095,h=(gs[0x52]>>32)&4095;
         unsigned stride=gs[0x50]>>48&63,fmt=gs[0x50]>>56&63;
         unsigned dx=(gs[0x51]>>32)&2047,dy=(gs[0x51]>>48)&2047;
         // CORE uploads single-page CLUTs with DBW zero. The row pitch is
         // unused until the transfer crosses a page boundary.
         if(!stride && fmt<=1 && dx+w<=64 && dy+h<=32)stride=1;
+        // A texture upload can proceed before queued draws only when it
+        // cannot touch any sampled texel, palette, colour or depth page.
+        bool independent=sceneBatch && (!worker || !worker->pending) && sceneOwner==this && w && h && fmt<=1 && stride;
+        if(independent){
+            unsigned last=(base+31)/32+((dy+h-1)/32)*stride+(dx+w-1)/64;
+            if(last>=512)independent=false;
+            else for(unsigned p=base/32;p<=last;++p)if(scenePages.test(p)){independent=false;break;}
+        }
+        if(!independent)drainBands();
+        traceDraw(*this,data.size(),2,data);
+        GsTiming timer(flips,1);
         check(stride && w && dx+w<=stride*64 && h && dy+h<=2048 && !gs[0x53]);
         check(!(gs[0x51]&~0x07ff07ff00000000ull) && (fmt<=1 || !(dx|dy)));
         if(fmt==1){
@@ -1151,7 +1410,7 @@ void GraphicsBus::vif(unsigned ch,Bytes b){
         if(ch==1)recordFrame(1,b);
         GsTiming timer(flips,2);
         // Flush deferred raster jobs before the inclusive VIF timer stops.
-        PacketBands packetBands(ch==1 && !DrawProfile::enabled);
+        PacketBands packetBands(*this,ch==1 && !DrawProfile::enabled);
         check(ch<2);
         check(ch!=1 || !vif1IRQ);
         std::span<uint8_t> mem=ch?std::span<uint8_t>(vu1):std::span<uint8_t>(vu0);

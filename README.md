@@ -4,19 +4,24 @@
 
 Experimental Windows x64 port of Tourist Trophy. A static recompiler translates PS2 R5900 routines to C++20 during a local build. The executable loads resources from your own PAL disc image. **Full career completion is unverified.** Spanish progression is the current priority.
 
+## Development status
+
+The latest automated Spanish boot reached capture limit 850. Full career progression, unlocks and physical controller play remain unverified. Published installers may lag behind this branch.
+
+[Technical results and test limits](COMPATIBILITY.md) · [Development priorities](ROADMAP.md)
 ## Windows x64 test build
 
-Open [Releases](https://github.com/Supergglol/tourist-trophy-pc/releases) and look for **Tourist-Trophy-PAL-Setup.exe**. This experimental, unsigned installer builds the port locally. It needs your own PAL SCES-533.72 v1.00 ISO, a writable local folder and several GB of space for C++ tools. It asks before using WinGet for missing dependencies. The interface is in Spanish. See the [installation notes](PORT-PC.md) for limitations. Novice 6 is blocked.
+Open [Releases](https://github.com/Supergglol/tourist-trophy-pc/releases) and look for **Tourist-Trophy-PAL-Setup.exe**. This experimental, unsigned installer builds the port locally. It needs your own PAL SCES-533.72 v1.00 ISO, a writable local folder and several GB of space for C++ tools. It asks before using WinGet for missing dependencies. The interface is in Spanish. See the [installation notes](PORT-PC.md) for limitations.
 
 ## What works in the development build
 
 | Area | Evidence and limits |
 | --- | --- |
 | Menus and profiles | Original menus and new profiles tested in the five PAL languages. Virtual memory card save and reload tested in Spanish. |
-| Riding school | Silver in Novice 1 and 2. A scripted run reloaded both medals and rode the Suzuki Skywave in Novice 3. No third medal yet. |
+| Riding school | Novice 1–4 medals persisted after reloading the virtual card. The remaining lessons still need completion checks. |
 | Garage (Spanish) | The script selected all nine icons. Estado showed two distinct views. The test profile showed one silver medal and one bike. |
 | Riding | Scripted throttle, braking and analog steering at Tsukuba. Challenge mode reached an opponent, failure and retry. |
-| Arcade (Spanish) | Scripts loaded **42 distinct track and bike combinations** covering 31 circuits and 23 bikes across five displacement classes. The extended Hong Kong run showed movement and a barrier collision. Full laps and race finishes remain unverified. |
+| Arcade (Spanish) | Scripts loaded **45 distinct track and bike combinations** covering 31 circuits and 26 bikes across five displacement classes. The extended Hong Kong run showed movement and a barrier collision. Full laps and race finishes remain unverified. |
 | Controls and performance | XInput detected. Full physical riding remains unverified. Earlier track runs measured about 7–12 fields/s. Rendering, audio and video are incomplete. |
 
 ## Build locally
@@ -37,7 +42,7 @@ The project does not distribute generated game code. The local recompiler produc
 
 ## Spanish progression and verification
 
-**Novice 6 is blocked.** With either one or two silver medals on the virtual card, the same memory bounds check fails at `0x4F9BEC` despite the lesson resource being present.
+A later Novice 6 test reached the track and failure screen. A medal remains unverified.
 
 Run `./tools/Measure-ArcadeCoverage.ps1` to review local traces and captures. It counts each track and selected bike once per combination, even if several selector positions load the same model. To inspect the Spanish status screen with a private copy of a save, run `./tools/Test-PalGarageMenus.ps1 -Estado -Pages 6 -SavedCard PATH_TO_CARD`. Six captures yielded two distinct views.
 

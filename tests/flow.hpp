@@ -4,8 +4,10 @@
 #include <chrono>
 #include <filesystem>
 #include "../src/pad.hpp"
-#include "../src/runtime/pal_card.hpp"
+#include "../src/runtime/pal_card_rpc.hpp"
 #include "../src/selector_audio.hpp"
+#include "../src/spu_ram.hpp"
+#include "../src/pss_audio.hpp"
 #include "../src/runtime/wait_queue.hpp"
 #include <fcntl.h>
 #include <io.h>
@@ -19,6 +21,13 @@ inline bool interactivePal=false;
 inline bool immediatePadFrame=false;
 inline bool padSequence=false;
 struct Session {
+#include "pal_tlb_state.inc"
+    // Retail EUR disconnected DECI2 state. 8000f488 installs four protocols.
+    struct DeciSlot { uint16_t protocol; uint32_t parameter,callback; };
+    DeciSlot deci[17]={{},{1,0,0x8000f958},{0x201,0,0x80013e48},
+                       {0x21f,0,0x80010638},{0x230,0,0x80012770}};
+    uint32_t deciMailbox=0;
+    int deciLastError=0;
 #if defined(CORE_PASS) && !defined(TT_DESKTOP)
     unsigned pauseField=0;
     std::string liveTaps;
@@ -61,6 +70,12 @@ struct Session {
     uint32_t heapStart=0,heapEnd=0;
     // Test KSEG0 table backed by local RAM, not a console BIOS address.
     static constexpr uint32_t table=0x80010000;
+    void writeService(Machine& s,unsigned id,uint32_t target){
+        require(id<=300);
+        s.store((table&0x1fffffff)+4*id,4,target);
+        if(s.traceTransfers)
+            std::fprintf(stderr,"PAL install %08x %u %08x\n",s.pc,id,target);
+    }
     static constexpr unsigned temp=0x500000,output=0x800000;
     uint32_t compressed=0,bytes=0;
     uint32_t threadEntry=0,stack=0,gp=0,arg=0;
@@ -82,6 +97,20 @@ struct Session {
     unsigned installed=0;
     unsigned semas=0,steps=0;
     unsigned fieldsDelivered=0;
+    // Retail EUR 2.20 kernel 80001588 registers two EE pointers.
+    // INTC 2 (80001660) consumes them once, before the user callbacks.
+    uint32_t syncFlag=0,syncCsr=0;
+    void deliverField(Machine& s){
+        s.video.idleUntilField();
+        ++fieldsDelivered;
+        if(!syncFlag)return;
+        s.store(syncFlag,4,1);
+        syncFlag=0;
+        if(syncCsr){
+            s.store(syncCsr,8,s.read(0x12001000,8));
+            syncCsr=0;
+        }
+    }
     State mainContext{},noticeContext{};
     // Host mailbox token in a private IOP address space, not a BIOS address.
     static constexpr uint32_t mailbox=0x10000;
@@ -129,6 +158,34 @@ struct Session {
         return id==1?mainContext:id==2?serviceWorker.state:workers.at(id-3).state;
     }
     WaitQueue blocked;
+    // Suspension is independent of sleep and semaphore waits. An IRQ can
+    // satisfy the wait while the thread must still stay off the ready queue.
+    std::array<bool,256> threadSuspended{};
+    std::array<uint64_t,256> readyOrder{};
+    std::array<bool,128> rotating{};
+    uint64_t lastReady=0;
+    bool threadRunning(unsigned id)const{
+        if(id==1)return true;
+        if(id==2)return serviceWorker.running;
+        return id>=3 && id-3<workers.size() && workers[id-3].running;
+    }
+    bool runnable(unsigned id)const{
+        return threadRunning(id) && !threadSuspended[id] && blocked.ready(id);
+    }
+    void rotateReady(unsigned p){
+        // On first rotation preserve the scheduler's existing head and
+        // stable tie order. Later arrivals join the tail at that priority.
+        rotating.at(p)=true;
+        unsigned head=0;
+        auto consider=[&](unsigned id){
+            if(!runnable(id) || priority(id)!=p)return;
+            if(!readyOrder[id])readyOrder[id]=++lastReady;
+            if(!head || readyOrder[id]<readyOrder[head])head=id;
+        };
+        consider(current);
+        for(unsigned id=1;id<=workers.size()+2;++id)if(id!=current)consider(id);
+        if(head)readyOrder[head]=++lastReady;
+    }
     struct Interrupt {unsigned id,entry;};
     std::vector<Interrupt> fieldHandlers;
     unsigned nextInterrupt=16;
@@ -136,11 +193,16 @@ struct Session {
     uint32_t vif1Handler=0,deliveredVif1=0,gsHandler=0;
     unsigned dispatches=0;
     unsigned nextThread(){
-        unsigned next=blocked.ready(current) && (current<3 || workers.at(current-3).running)?current:0;
-        if(blocked.ready(1) && (!next || mainPriority<priority(next)))next=1;
-        if(serviceWorker.running && blocked.ready(2) && (!next || priority(2)<priority(next)))next=2;
-        for(unsigned i=0;i<workers.size();i++)
-            if(workers[i].running && blocked.ready(i+3) && (!next || workers[i].priority<priority(next)))next=i+3;
+        unsigned next=0;
+        auto consider=[&](unsigned id){
+            if(!runnable(id)){readyOrder[id]=0;return;}
+            const auto p=priority(id);
+            if(rotating.at(p) && !readyOrder[id])readyOrder[id]=++lastReady;
+            if(!next || p<priority(next) ||
+               (p==priority(next) && readyOrder[id]<readyOrder[next]))next=id;
+        };
+        consider(current);
+        for(unsigned id=1;id<=workers.size()+2;++id)if(id!=current)consider(id);
         return next;
     }
     unsigned fieldTicks=0,timerIRQs=0;
@@ -173,7 +235,7 @@ struct Session {
             }
             fieldTicks=0;
             auto before=s.read(0x70002050,8);
-            s.video.idleUntilField();++fieldsDelivered;
+            deliverField(s);
             if(dbcChannels[0].first && !modules[6].empty()){
                 if(fieldsDelivered==45)std::cerr<<"CORE field 45 SMODE2 "<<std::hex<<s.bus.display[2]
                     <<" DISPFB2 "<<s.bus.display[9]<<" DISPLAY2 "<<s.bus.display[10]
@@ -404,8 +466,7 @@ struct Session {
     std::array<uint8_t,960> lastSpu2Frame{};
     uint32_t selectorEnd=0;
     std::array<unsigned,24> selectorRemaining{};
-    struct SoundTransfer { unsigned address; std::vector<uint8_t> bytes; };
-    std::vector<SoundTransfer> pendingSamples;
+    selectorAudio::SpuRam soundRam;
     struct DiscStream {
         uint64_t start;
         uint32_t length;
@@ -418,6 +479,8 @@ struct Session {
     struct ClosedStream { uint32_t length,cursor; bool closed; };
     std::array<ClosedStream,10> startupStreams{};
     std::optional<DiscStream> movie;
+    pssAudio::Stream movieAudio;
+    std::vector<uint8_t> privatePes;
     struct MovieClock {uint64_t time=0,duration=~0ull;unsigned field=0;bool active=false;} movieClock;
     void readMoviePackets(Machine& s,unsigned dst,unsigned capacity){
         // PDISTR 2304 -> 25a8: E0 payloads in fixed 0x1400-byte slots.
@@ -459,8 +522,16 @@ struct Session {
                 }
                 memset(s.ram.data()+pos,0,16);
                 dst+=0x1400;capacity-=0x1400;
+            }else if(h[3]==0xbd){
+                privatePes.resize(bytes);
+                take(privatePes.data(),bytes);
+                const auto before=movieAudio.frames();
+                static const bool testOutput=std::getenv("TT_TEST_PSS_OUTPUT")!=nullptr;
+                movieAudio.push(privatePes.data(),bytes,presentFrame!=nullptr || testOutput);
+                if(!before && movieAudio.frames())
+                    std::cerr<<"PSS stereo 48000 frames "<<movieAudio.frames()<<" submitted "<<movieAudio.submitted()<<"\n";
             }else{
-                require(h[3]==0xbd || h[3]==0xbb || h[3]==0xbe);
+                require(h[3]==0xbb || h[3]==0xbe);
                 take(nullptr,bytes);
             }
         }
@@ -477,8 +548,8 @@ struct Session {
         if(sound){
             // PDISTR.IRX 2bbc queues a separate destination, not EE RAM.
             require(n<=0x200000 && dst<=0x200000-n);
-            pendingSamples.push_back({dst,std::vector<uint8_t>(n)});
-            output=pendingSamples.back().bytes.data();
+            output=soundRam.write(dst,n);
+            selectorAudio::invalidate(output,n);
             std::cerr<<"PDISTR audio queued "<<n<<" bytes at "<<std::hex<<dst<<std::dec<<"\n";
             dst=0;
         }else require(n<=s.ram.size() && dst<=s.ram.size()-n);
@@ -726,7 +797,48 @@ struct Session {
         static_cast<State&>(s)=id==1?mainContext:noticeContext;
         current=id;
     }
-    bool advance(Machine& s){
+    void preparePalExec(Machine& s){
+        const auto& r=s.lo;
+        // Only the known CORE entry and the two-argument PAL handoff are supported.
+        require(!child && r[4]==0x100008 && !r[5] && r[6]==2 && s.wired==31);
+        const auto args=uint32_t(r[7])&0x1fffffffu;
+        require(args && !(args&3) && args<0x100000-8);
+        for(unsigned i=0;i<2;++i)require((s.read(args+4*i,4)&0x1fffffff)<0x100000);
+        child=std::make_unique<Session>();
+#ifdef CORE_PASS
+        child->localStep.start();
+#ifndef TT_DESKTOP
+        if(auto pause=std::getenv("TT_PAUSE_FIELD");pause && std::getenv("TT_FIELD_PREFIX"))
+            child->pauseField=std::strtoul(pause,nullptr,10);
+#endif
+#endif
+        child->argv=args;
+        child->initialReads=s.timerReads;
+        child->initialSprites=s.bus.sprites;
+        child->initialImages=s.bus.images;
+        child->initialFlips=s.bus.flips;
+        if(!interactivePal)child->flipLimit=padSequence?1000:420;
+        if(padSequence && !interactivePal){
+            if(auto limit=std::getenv("TT_TEST_FLIPS")){
+                auto n=std::strtoul(limit,nullptr,10);
+                require(n>=420 && n<=100000);
+                child->flipLimit=unsigned(n);
+            }
+        }
+        child->initialPackets=s.bus.packets;
+        for(unsigned ch=0;ch<2;ch++)child->initialUpload[ch]=s.bus.uploaded[ch];
+        // ExecPS2 replaces the EE program while the IOP remains active.
+        child->fsVersion=fsVersion;child->cdVersion=cdVersion;
+        child->secondService=secondService;child->readyService=readyService;
+        child->discService=discService;child->ready=ready;child->rpc=rpc;child->shared=shared;
+        child->eeBuffer=eeBuffer;child->rebooted=rebooted;
+        child->dvdMode=dvdMode;child->modules=modules;child->moduleCount=moduleCount;
+        State entry{};
+        entry.pc=r[4];entry.lo[28]=r[5];
+        static_cast<State&>(s)=entry;
+    }
+    bool advance(Machine& s) try {
+        s.routeBreak=palCommonVector[9]!=0;
         ++steps;
 #if defined(CORE_PASS) && !defined(TT_DESKTOP)
         // Local same-build checkpoint, only at the return from the licence
@@ -746,6 +858,14 @@ struct Session {
 #endif
         if(argv)history[steps%history.size()]=s.pc;
 #ifdef CORE_PASS
+        if(s.traceTransfers && argv && s.pc==0x42d250){
+            const auto receiver=uint32_t(s.lo[4]);
+            if(receiver<=s.ram.size()-0x34 && !(receiver&3)){
+                const auto tableAddr=uint32_t(s.read(receiver+0x30,4));
+                std::fprintf(stderr,"PAL stream %08x %08x %08x\n",
+                             uint32_t(s.lo[31])-8,receiver,tableAddr);
+            }
+        }
         static const unsigned field=[]{
             auto p=std::getenv("TT_TRACE_EE_FIELD");
             return p?unsigned(std::strtoul(p,nullptr,10)):0u;
@@ -906,6 +1026,8 @@ struct Session {
         if(executeBlock(s))return true;
         auto& r=s.lo;
         switch(s.pc){
+#include "pal_tlb_cases.inc"
+#include "pal_deci_cases.inc"
         case 0x4fe344: case 0x1021184: // Arm SIF0 reception. No completion until a packet arrives.
             require(current==1 && r[3]==120 && !s.sifArmed);
             startReceiver();s.sifArmed=true;break;
@@ -985,7 +1107,7 @@ struct Session {
                    !(s.read(src+52,4)==serverToken+19*128 && (s.read(src+32,4)<=2 || s.read(src+32,4)==4 || s.read(src+32,4)==5)) &&
                    !(s.read(src+52,4)==serverToken+15*128 && s.read(src+32,4)<=1) &&
                    !(s.read(src+52,4)==serverToken+14*128 && s.read(src+32,4)<=3) &&
-                   !(s.read(src+52,4)==serverToken+13*128 && (s.read(src+32,4)==254 || s.read(src+32,4)==21 || s.read(src+32,4)==1 || card.mount())) &&
+                   !(s.read(src+52,4)==serverToken+13*128 && (s.read(src+32,4)==254 || s.read(src+32,4)==21 || s.read(src+32,4)==1 || s.read(src+32,4)==13 || card.mount())) &&
                    !(s.read(src+52,4)==serverToken+9*128 && (s.read(src+32,4)==0x80001363 || s.read(src+32,4)==0x80001304 || s.read(src+32,4)==0x80001301 || s.read(src+32,4)==0x80001303 || s.read(src+32,4)==0x8000131a)) &&
                    !(s.read(src+52,4)==serverToken+0x400 && (s.read(src+32,4)==255 || !s.read(src+32,4))) &&
                    !(s.read(src+52,4)==serverToken+0x100 && s.read(src+32,4)==34)){
@@ -1033,22 +1155,43 @@ struct Session {
                                 }else selectorRemaining[v]-=1920;
                             }
                             auto keys=s.read(data+4,4);
+                            static const bool testTrack=std::getenv("TT_TEST_TRACK_OUTPUT")!=nullptr;
+                            const bool audio=presentFrame || testTrack;
+                            if(audio)for(unsigned v=0;v<24;++v)
+                                if(!(keys&(1u<<v)))selectorAudio::tracks[v].stop();
                             for(unsigned v=0;v<24;++v)if(keys&(1u<<v)){
                                 auto record=data+8+16*v;
                                 auto address=s.read(record+8,4);
-                                for(auto& bank:pendingSamples)if(bank.address==0x1e0000 &&
-                                    address>=bank.address && address-bank.address<bank.bytes.size()){
-                                    size_t off=address-bank.address;
+                                static const bool traceKeys=std::getenv("TT_TRACE_SPU_KEYS")!=nullptr;
+                                if(traceKeys)std::cerr<<"SPU key "<<s.bus.flips<<" voice "<<v<<" address "
+                                    <<std::hex<<address<<std::dec<<" pitch "<<s.read(record+2,2)<<"\n";
+                                if(audio){
+                                    const uint8_t* src=nullptr;
+                                    size_t available=0;
+                                    if(!(address&15) && address-0x1e0000u>=soundRam.selectorLength){
+                                        src=soundRam.read(address);
+                                        available=soundRam.available(address);
+                                    }
+                                    const auto prev=selectorAudio::tracks[v].sample;
+                                    selectorAudio::track(v,src,available,s.read(record+2,2),
+                                        int16_t(s.read(record+4,2)),int16_t(s.read(record+6,2)));
+                                    if(traceKeys && src && src!=prev && selectorAudio::tracks[v].sample)
+                                        std::cerr<<"SPU started "<<s.bus.flips<<" voice "<<v<<" frames "
+                                                 <<selectorAudio::tracks[v].pcm.size()/2<<"\n";
+                                }
+                                if(address-0x1e0000u<soundRam.selectorLength){
+                                    const auto* sample=soundRam.read(address);
+                                    const size_t size=soundRam.selectorLength-(address-0x1e0000u);
                                     unsigned pitch=s.read(record+2,2);
                                     if(!pitch)continue;
-                                    size_t end=off;
-                                    while(end+16<=bank.bytes.size()){
+                                    size_t end=0;
+                                    while(end+16<=size){
                                         end+=16;
-                                        if(bank.bytes[end-15]&1)break;
+                                        if(sample[end-15]&1)break;
                                     }
-                                    selectorRemaining[v]=unsigned(((end-off)/16*28*4096+pitch-1)/pitch);
+                                    selectorRemaining[v]=unsigned((end/16*28*4096+pitch-1)/pitch);
                                     selectorEnd&=~(1u<<v);
-                                    if(presentFrame)selectorAudio::play(v,bank.bytes.data()+off,bank.bytes.size()-off,
+                                    if(presentFrame)selectorAudio::play(v,sample,size,
                                         s.read(record+2,2),int16_t(s.read(record+4,2)),int16_t(s.read(record+6,2)));
                                 }
                             }
@@ -1072,6 +1215,9 @@ struct Session {
                         // PDISTR 16c8 -> 1230 releases the shared MPG1/2 stream.
                         require(movie && !s.read(src+44,4));
                         std::cerr<<"MPG2 close at "<<movie->cursor<<" bytes\n";
+                        std::cerr<<"PSS audio frames "<<movieAudio.frames()<<" submitted "<<movieAudio.submitted()
+                                 <<" dropped "<<movieAudio.dropped()<<" waiting "<<movieAudio.waiting()<<"\n";
+                        movieAudio.reset();
                         movie.reset();movieClock={};
                     }else if(argv && s.read(src+52,4)==serverToken+23*128){
                         // PDISTR 163c calls PDISPU2 export 44 (237c) for the active track.
@@ -1331,7 +1477,7 @@ struct Session {
                         // MCMAN export 21 reports a newly inserted card once.
                         s.store(s.read(src+40,4),4,present?(cardSeen?0:uint32_t(-1)):uint32_t(-12));
                         cardSeen|=present;
-                    }else if(argv && s.read(src+52,4)==serverToken+13*128 && s.read(src+32,4)!=254 && s.read(src+32,4)!=21 && card.mount()){
+                    }else if(argv && s.read(src+52,4)==serverToken+13*128 && s.read(src+32,4)!=254 && s.read(src+32,4)!=21 && (s.read(src+32,4)==13 || card.mount())){
                         require(cardInitialized && r[5]==2 && s.read(src+44,4)==4);
                         unsigned op=s.read(src+32,4),data=s.read(r[4],4),bytes=s.read(r[4]+8,4);
                         require(bytes>=32 && bytes<=2048 && data<=s.ram.size()-bytes);
@@ -1343,17 +1489,25 @@ struct Session {
                         int rc=-5;
                         std::cerr<<"Card op "<<op<<" bytes "<<bytes<<" flip "<<s.bus.flips;
                         for(unsigned i=0;i<8;i++)std::cerr<<" "<<std::hex<<word(i)<<std::dec;
-                        if(op==2 || op==13){
-                            auto name=reinterpret_cast<const char*>(ptr(data+20,bytes-20));
-                            require(memchr(name,0,bytes-20));
-                            std::string key(name);
-                            while(key.starts_with('/'))key.erase(0,1);
-                            std::cerr<<" path "<<key;
-                            if(word(0) || word(1))rc=-12;
-                            else if(op==2)rc=card.open(key,word(2));
+                        if(op==2 || op==13 || op==14 || op==15){
+                            std::string key;
+                            if(op!=13 || word(3)){
+                                if(op==13)require(card.mount());
+                                auto name=reinterpret_cast<const char*>(ptr(data+20,bytes-20));
+                                require(memchr(name,0,bytes-20));
+                                key=name;
+                                while(key.starts_with('/'))key.erase(0,1);
+                                std::cerr<<" path "<<key;
+                            }
+                            if(op==14)rc=palCardSetInfoRpc(card,word(0),word(1),key,word(2),ptr(word(4),64));
+                            else if(op==15)rc=palCardDeleteRpc(card,word(0),word(1),key,word(2));
+                            else if(op==2)rc=(word(0) || word(1))?-12:card.open(key,word(2));
                             else{
-                                int n=int(word(3));require(n<=8192);
-                                rc=card.list(key,word(2),n,ptr(word(4),n>0?64*n:0));
+                                const unsigned base=word(4);
+                                rc=palCardListRpc(card,key,word(2),int(word(3)),[&](unsigned offset){
+                                    require(base<=s.ram.size() && offset<=s.ram.size()-base);
+                                    return ptr(base+offset,64);
+                                },word(0),word(1));
                             }
                         }else if(op==3)rc=card.close(word(0));
                         else if(op==4)rc=card.seek(word(0),int(word(4)),word(5));
@@ -1361,15 +1515,20 @@ struct Session {
                         else if(op==6){
                             unsigned head=word(5),n=word(3);
                             require(head<=bytes-32 && n<=s.ram.size());
-                            std::vector<unsigned char> buf(head+n);
-                            if(head)memcpy(buf.data(),ptr(data+32,head),head);
-                            if(n)memcpy(buf.data()+head,ptr(word(6),n),n);
-                            rc=card.transfer(word(0),buf.data(),head+n,true);
+                            auto base=word(6);
+                            rc=palCardWriteDmaRpc(card,int(word(0)),ptr(data+32,head),head,
+                                [&](unsigned offset,unsigned chunk){
+                                    require(base<=s.ram.size() && offset<=s.ram.size()-base);
+                                    return ptr(base+offset,chunk);
+                                },n);
                         }else if(op==5){
-                            auto target=ptr(word(6),word(3));
+                            auto base=word(6),size=word(3);
+                            require(size<=s.ram.size());
                             auto end=ptr(word(7),192);
-                            memset(end,0,192);
-                            rc=card.transfer(word(0),target,word(3),false);
+                            rc=palCardReadDmaRpc(card,int(word(0)),base,size,[&](unsigned addr,unsigned n){
+                                require(addr>=base);
+                                return ptr(addr,n);
+                            },end);
                             if(rc>=0x25700)loadedSave=true;
                         }else throw std::runtime_error("Unhandled MCSERV request");
                         std::cerr<<" result "<<rc<<"\n";
@@ -1529,7 +1688,7 @@ struct Session {
             require(current==3 && r[3]==50 && !woke && vblank && (intcMask&4));
             require(s.read(0x70002090,4)==r[29] && s.read(r[29]+4,4)==current);
             State suspended=s;
-            s.video.idleUntilField();++fieldsDelivered;
+            deliverField(s);
             if(padBuffer)padDetected|=pad::poll(s,padBuffer,fieldsDelivered);
             current=1;s.pc=vblank;r[31]=0;r[4]=2;
             while(s.pc && advance(s)){}
@@ -1556,6 +1715,44 @@ struct Session {
         case 0x4fdf44: // EndOfHeap, checked by the allocator at 4fe6b0
             require(r[3]==62 && heapEnd && heapEnd<=s.ram.size());
             r[2]=heapEnd;break;
+        case 0x4fe2d4: // SetVSyncFlag leaves v0 unchanged.
+            require(r[3]==115);
+            syncFlag=uint32_t(r[4]);
+            syncCsr=uint32_t(r[5]);
+            break;
+        case 0x4fe3d4: { // _InitTLB. EUR 2.20 80005c30, distinct from PAL 509db0.
+            require(r[3]==130);
+            // ROM tables at 80015c88/5d58/5e78 are identical to the
+            // three contiguous CORE tables. Reject altered copies first.
+            constexpr unsigned base=0x5a7e70;
+            uint64_t hash=14695981039346656037ull;
+            for(unsigned i=0;i<39*16;++i)
+                hash=(hash^s.ram[base+i])*1099511628211ull;
+            require(hash==0x4396d915b2702866ull);
+            auto write=[&](unsigned slot,unsigned mask,unsigned hi,unsigned lo0,unsigned lo1){
+                s.palCp0[0]=slot;
+                s.palCp0[5]=mask;
+                s.palCp0[10]=hi;
+                s.palCp0[2]=lo0;
+                s.palCp0[3]=lo1;
+                s.palTlbOperation(2);
+            };
+            s.wired=0;
+            for(unsigned i=1;i<48;++i)write(i,0,0xe0000000+(i-1)*0x2000,0,0);
+            for(unsigned i=1;i<39;++i){
+                const unsigned p=base+16*i;
+                write(i,s.read(p,4),s.read(p+4,4),s.read(p+8,4),s.read(p+12,4));
+                if(i==30)s.wired=i+1; // 13 fixed + 18 kernel mappings.
+            }
+            r[2]=39;
+            break;
+        }
+        case 0x4fe3b4: // MachineType, retail EUR 2.20, no debug board.
+            // 80000bc0 LWU from 80017400, initialized at 8000101c
+            // from ROM0 + 1f8 (zero on SCPH-77004). No PAL SetMachineType.
+            require(r[3]==126);
+            r[2]=0;
+            break;
         case 0x4fe3c4: // GetMemorySize, distinct from the user heap limit
             require(r[3]==127);
             r[2]=s.ram.size();break;
@@ -1572,6 +1769,17 @@ struct Session {
             require(s.read(r[4]+4,4)==(semas==2?255:1) && s.read(r[4]+8,4)==(semas==2 || (semas==8 && sent<4) || semas==11 || (semas==12 && sent<13) || semas>=13?0:1));
             r[2]=++semas;
             break;
+        case 0x4fe264: case 0x4fe274: {
+            // PAL SDK ConfigParam2 handlers. Their original JR returns to the
+            // caller of the thin syscall wrapper. Preserve the guest RA.
+            const bool get=s.pc==0x4fe274;
+            require(r[3]==(get?111u:110u));
+            const unsigned target=get?0x800742a8u:0x80074350u;
+            const auto installedTarget=s.read((table&0x1fffffffu)+4*r[3],4);
+            require(installedTarget==target);
+            s.pc=target;
+            return true;
+        }
         case 0x4fe014: case 0x1020e54:
             require(r[3]==75);s.store(r[4],4,osd);break;
         case 0x4fe004: case 0x1020e44:
@@ -1583,6 +1791,7 @@ struct Session {
             if(s.pc==0x4fddb4){
                 require(r[3]==37 && t.running);
                 t.running=false;blocked.terminate(id);
+                threadSuspended[id]=false;readyOrder[id]=0;
             }else{
                 require(r[3]==33 && !t.running && t.size);
                 t={};
@@ -1685,6 +1894,25 @@ struct Session {
             break;
         case 0x4fde54: case 0x1020c94:
             require(r[3]==47);r[2]=current;break;
+        case 0x4fde14: { // RotateThreadReadyQueue, PAL 4fed08
+            require(argv && r[3]==43 && !idleIRQ && r[4]<=127);
+            rotateReady(r[4]?unsigned(r[4]):priority(current));
+            r[2]=0;s.pc+=4;return schedule(s);
+        }
+        case 0x4fded4: case 0x4fdee4: // SuspendThread / iSuspendThread
+        case 0x4fdef4: case 0x4fdf04: { // ResumeThread / iResumeThread
+            const bool irq=s.pc==0x4fdee4 || s.pc==0x4fdf04;
+            const bool suspend=s.pc==0x4fded4 || s.pc==0x4fdee4;
+            const int number=suspend?(irq?-56:55):(irq?-58:57);
+            const unsigned id=uint32_t(r[4]);
+            // PAL 4fef40 queues suspension of the caller for a helper thread.
+            require(argv && int32_t(r[3])==number && threadRunning(id) &&
+                    id!=current && threadSuspended[id]!=suspend);
+            threadSuspended[id]=suspend;
+            readyOrder[id]=0;
+            r[2]=id;s.pc+=4;
+            return irq || schedule(s);
+        }
         case 0x1021c78: require(int32_t(r[3])==-47);r[2]=current;break;
         case 0x1020ce4: require(int32_t(r[3])==-52 && r[4]==3 && !woke);woke=true;r[2]=0;break;
         case 0x1020cf4: require(r[3]==53 && r[4]==3 && woke);woke=false;r[2]=0;break;
@@ -1692,6 +1920,7 @@ struct Session {
             require(r[3]==41 && r[5]>=1 && r[5]<=127);
             if(argv){
                 auto& p=priority(r[4]);
+                if(p!=r[5])readyOrder.at(r[4])=0;
                 r[2]=p;p=r[5];s.pc+=4;return schedule(s);
             }
             require(r[4]==1);mainPriority=r[5];r[2]=0;break;
@@ -1770,42 +1999,11 @@ struct Session {
             require(r[4]<6 && !(intcMask&(1<<r[4])) && r[5]==2+r[4]);
             if(r[4]==2)vblank=0;
             r[2]=0;s.pc=r[31];return true;
-        case 0x10209f0:{ // ExecPS2, retain RAM and machine devices.
-            require(noticeDeleted && s.bus.flips==126);
-            require(!child && r[4]==0x100008 && !r[5] && r[6]==2 && s.wired==31);
-            child=std::make_unique<Session>();
-#ifdef CORE_PASS
-            child->localStep.start();
-#ifndef TT_DESKTOP
-            if(auto pause=std::getenv("TT_PAUSE_FIELD");pause && std::getenv("TT_FIELD_PREFIX"))
-                child->pauseField=std::strtoul(pause,nullptr,10);
-#endif
-#endif
-            child->argv=r[7]&0x1fffffff;
-            require(child->argv<0x100000-8);
-            child->initialReads=s.timerReads;
-            child->initialSprites=s.bus.sprites;
-            child->initialImages=s.bus.images;
-            child->initialFlips=s.bus.flips;
-            if(!interactivePal)child->flipLimit=padSequence?1000:420;
-            if(padSequence && !interactivePal){
-                if(auto limit=std::getenv("TT_TEST_FLIPS")){
-                    auto n=std::strtoul(limit,nullptr,10);
-                    require(n>=420 && n<=100000);
-                    child->flipLimit=unsigned(n);
-                }
-            }
-            child->initialPackets=s.bus.packets;
-            for(unsigned ch=0;ch<2;ch++)child->initialUpload[ch]=s.bus.uploaded[ch];
-            // ExecPS2 replaces the EE program while the IOP remains active.
-            child->fsVersion=fsVersion;child->cdVersion=cdVersion;
-            child->secondService=secondService;child->readyService=readyService;
-            child->discService=discService;child->ready=ready;child->rpc=rpc;child->shared=shared;
-            child->eeBuffer=eeBuffer;child->rebooted=rebooted;
-            child->dvdMode=dvdMode;child->modules=modules;child->moduleCount=moduleCount;
-            State entry{};
-            entry.pc=r[4];entry.lo[28]=r[5];
-            static_cast<State&>(s)=entry;
+        case 0x4fdbb4: case 0x10209f0:{ // ExecPS2, retain RAM and machine devices.
+            if(s.pc==0x10209f0)require(noticeDeleted && s.bus.flips==126);
+            else require(argv && r[3]==7 && !idleIRQ &&
+                         s.read(0x100008,8)==0x7000142870000c28ull);
+            preparePalExec(s);
             child->run(s);
             return false;
         }
@@ -1814,7 +2012,7 @@ struct Session {
             // No SBus callbacks are registered in this session.
             r[2]=0;s.pc=r[31];return true;
         case 0x102a328:
-            require(r[4]<=300);s.store((table&0x1fffffff)+4*r[4],4,r[5]);
+            require(r[4]<=300);writeService(s,unsigned(r[4]),uint32_t(r[5]));
             s.pc=r[31];return true;
         case 0x102a2e8:{
             auto dst=r[4]&0x1fffffff;
@@ -1826,10 +2024,10 @@ struct Session {
             r[2]=s.ram.size();s.pc=r[31];return true;
         case 0x10238d0:
             require(r[4]==0x1042198);r[2]=0;s.pc=r[31];return true;
-        case 0x102c4f8:
-            require(r[4]<48);
-            for(unsigned i=0;i<4;i++)s.tlb[r[4]][i]=r[5+i];
-            r[2]=r[4];s.pc=r[31];return true;
+        case 0x102c4f8: // SCES ADDIU v1,zero,86. Enter the shared syscall veneer.
+            r[3]=86;s.pc+=4;return true;
+        case 0x102c500: // SCES JR ra, NOP after SetTLBEntry.
+            s.pc=uint32_t(r[31]);return true;
         case 0x1020be0:
             require(current==3 && !noticeLocked && mainContext.pc==0x1020de4);
             dispatch(s,1);return true;
@@ -1923,7 +2121,7 @@ struct Session {
         case 0x509bdc: case 0x102c404:
         case 0x50774c: case 0x102a58c:
             require(r[3]==116 && r[4]<=300);
-            s.store((table&0x1fffffff)+4*r[4],4,r[5]);
+            writeService(s,unsigned(r[4]),uint32_t(r[5]));
             ++installed;break;
         case 0x50775c: case 0x102a59c:
             require(r[3]==90 && installed==3);
@@ -1938,7 +2136,7 @@ struct Session {
         case 0x5072c4: case 0x102a104: {
             require(r[3]==116 && (r[4]==131 || r[4]==90));
             require((r[5]&3)==0 && r[5]<s.ram.size());
-            s.store((table&0x1fffffff)+4*r[4],4,r[5]);
+            writeService(s,unsigned(r[4]),uint32_t(r[5]));
             ++installed;
             break;
         }
@@ -2100,6 +2298,14 @@ struct Session {
         s.pc+=4;
         return true;
     }
+    catch(const Machine::BreakDelivery&){
+        // EUR 80000180 indexes the common table with Cause.ExcCode.
+        // k0 receives the vector, t9 is saved and restored by the veneer.
+        require(palCommonVector[9] && (s.cause&0x7c)==36 && (s.status&2));
+        s.pc=palCommonVector[9];
+        s.lo[26]=sx(s.pc);
+        return true;
+    }
     // Cooperative test: run the newly started worker to its first blocking wait.
     void checkWorker(Machine& s){
         require(started && !waiting);
@@ -2116,9 +2322,12 @@ struct Session {
             while(advance(s)){
                 if(argv && s.bus.flips!=last){
                     last=s.bus.flips;
+                    if(movieAudio.waiting())movieAudio.pump();
                     if(last%50==0 && std::getenv("TT_TIMINGS")){
                         std::ofstream timing("pal-timing.log",std::ios::app);
                         timing<<GetTickCount64()<<" ms flip "<<last<<" steps "<<steps<<"\n";
+                        if(std::getenv("TT_TRACE_CADENCE"))
+                            std::ofstream("pal-cadence.log",std::ios::app)<<last<<" "<<s.video.fields<<" "<<fieldsDelivered<<"\n";
                     }
                     // Loading saved data can exceed the old cumulative boot budget.
                     // Count transitions since the last completed field, including boot.
@@ -2127,7 +2336,18 @@ struct Session {
                     if(last<flipLimit && last==pauseField)pauseTest(s,last);
 #endif
                     if(flipLimit && last>=flipLimit){
+                        if(movieAudio.frames())
+                            std::cerr<<"PSS at limit frames "<<movieAudio.frames()<<" submitted "<<movieAudio.submitted()
+                                     <<" dropped "<<movieAudio.dropped()<<" waiting "<<movieAudio.waiting()<<"\n";
+                        if(s.traceTransfers)
+                            std::fprintf(stderr,"PAL slot124 %08x\n",uint32_t(s.read((table&0x1fffffff)+4*124,4)));
                         std::cerr<<"CORE capture limit "<<last<<std::endl;
+#if defined(CORE_PASS) && !defined(TT_DESKTOP)
+                        if(std::getenv("TT_CHECK_HEAP")){
+                            extern int checkPalHeap(Machine&,Session&);
+                            require(!checkPalHeap(s,*this));
+                        }
+#endif
                         break;
                     }
                 }
@@ -2151,6 +2371,7 @@ void loadSegments(Machine& s){
 }
 void testFlow(bool stream=false){
     Machine boot;
+    GraphicsBus::SceneWindow sceneWindow(boot.bus);
     loadSegments(boot);
     boot.pc=0x1000008;
     Session startup;
@@ -2260,8 +2481,8 @@ void testFlow(bool stream=false){
         std::cerr<<"PDISTR transferred "<<game.streamed<<" bytes\n";
         std::cerr<<"CORE TT.VOL reads "<<game.volumeReads<<" bytes "<<game.volumeReadBytes<<"\n";
         require(game.fieldsDelivered>=2 && game.cardInitialized && game.moduleCount>=14 && game.sent>=380);
-        require(!game.pendingSpu2.empty() && game.pendingSamples.size()>=5);
-        require(game.pendingSamples[0].address==0xa7040 && game.pendingSamples[0].bytes.size()==4976);
+        require(!game.pendingSpu2.empty() && game.soundRam.transfers>=5);
+        require(game.soundRam.firstAddress==0xa7040 && game.soundRam.firstLength==4976);
         require(game.pendingBgm.size()>=2 && game.pendingBgm[0]==0 && game.pendingBgm[1]==1);
         require(game.dbcBuffer && game.dbcChannels[0].first && game.dbcChannels[1].first && game.cdStatusBuffer);
         require(game.workers.size()>=10 && game.workers[9].running);

@@ -7,9 +7,13 @@ import struct
 data = (build/'core-local.bin').read_bytes()
 words = memoryview(data)[308:308+0x47bf6c].cast('I')
 marked = bytearray(len(words))
-files = [build/(name+'.inc') for name in units] + list(build.glob('core_catalog.inc.*.cpp'))
-if len(files) != len(units)+12:
-    raise SystemExit('Build all catalog units first')
+files = []
+for name in [*units,'core_catalog']:
+    manifest = build/(name+'.inc')
+    with manifest.open('rb') as f:
+        split = re.match(rb'// PAL parts (\d+)',f.readline())
+    parts = int(split[1]) if split else 12 if name=='core_catalog' else 0
+    files.extend([build/f'{name}.inc.{i}.cpp' for i in range(parts)] if parts else [manifest])
 for path in files:
     for label in re.finditer(rb'^L(\d+):',path.read_bytes(),re.M):
         i = (int(label[1])-0x100000)//4

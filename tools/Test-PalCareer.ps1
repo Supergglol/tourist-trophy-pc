@@ -8,9 +8,14 @@ param(
     [ValidateRange(-32768,32767)][int]$Steer=0,
     [ValidateRange(3310,3670)][int]$From=3490,
     [ValidateRange(1,360)][int]$Duration=100,
+    [ValidateRange(1230,100000)][int]$StepLimit=10000,
+    [switch]$BeforeTurn,[switch]$PlanOnly,
     [switch]$Step,[switch]$StaticOnly,[switch]$Desktop,[switch]$Live,[switch]$ProbePad
 )
 $ErrorActionPreference='Stop'
+if($BeforeTurn -and (!$Step -or $Route -ne 'Challenge')){throw 'BeforeTurn requiere Challenge -Step'}
+if(!$Step -and $PSBoundParameters.ContainsKey('StepLimit')){throw 'StepLimit requiere Step'}
+if($PlanOnly -and ($Desktop -or $Live -or $ProbePad)){throw 'PlanOnly requiere coretest'}
 if($Language -ne 'es' -and $Route -ne 'Cup'){throw 'Language requiere Cup'}
 if($PSBoundParameters.ContainsKey('BrakeAt') -and $Route -ne 'N2'){throw 'BrakeAt requiere N2'}
 if($PSBoundParameters.ContainsKey('Lesson') -and $Route -ne 'Novice'){throw 'Lesson requiere Novice'}
@@ -120,7 +125,17 @@ if($Route -in 'N1Reload','GarageES','N2','GarageN2','N2Save','Novice','N3'){
     }
 }
 $argsPal.Limit=$end
-if($Step){$argsPal.PauseField=$end;$argsPal.Limit=10000}
+if($BeforeTurn){
+    $argsPal.Taps=$argsPal.Taps.Split(',2900=',[StringSplitOptions]::None)[0]
+    $argsPal.Shots=@($argsPal.Shots|Where-Object {$_ -lt 2900})+2899
+    $end=2900
+}
+if($Step){
+    if($StepLimit -le $end){throw 'StepLimit debe superar el campo de pausa'}
+    $argsPal.PauseField=$end
+    $argsPal.Limit=$StepLimit
+}
+if($PlanOnly){return [pscustomobject]$argsPal}
 if(!$Desktop){
     & "$PSScriptRoot/Test-PalMenus.ps1" @argsPal
     return

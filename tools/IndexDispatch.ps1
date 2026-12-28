@@ -15,7 +15,7 @@ foreach($name in $Units){
         [void]$pcs.Add($pc)
     }
 }
-$writer=[IO.StreamWriter]::new([IO.Path]::GetFullPath($Output),$false)
+$writer=[IO.StringWriter]::new()
 try{
     $writer.WriteLine('struct Machine;')
     foreach($pc in $pcs){$writer.WriteLine("void run_$($pc.ToString('x'))(Machine&);")}
@@ -25,4 +25,8 @@ try{
     $writer.WriteLine('void (*palDispatch[0x480000/4])(Machine&) = {};')
     $writer.WriteLine('namespace { struct Init { Init(){ for(auto b:blocks) palDispatch[(b.pc-0x100000)/4]=b.fn; } } init; }')
 }finally{$writer.Dispose()}
+$path=[IO.Path]::GetFullPath($Output)
+if(![IO.File]::Exists($path) -or [IO.File]::ReadAllText($path) -cne $writer.ToString()){
+    [IO.File]::WriteAllText($path,$writer.ToString())
+}
 Write-Host "$($pcs.Count) static PAL entry points"

@@ -28,7 +28,8 @@ void testRanges(){
     {
         uint32_t flags=0;
         require(eeDivide(0x3f800000,0x40000000,flags)==0x3f000000);
-        require(eeDivide(0x3f800000,0x40400000,flags)==0x3eaaaaaa);
+        require(eeDivide(0x3f800000,0x40400000,flags)==0x3eaaaaab);
+        require(eeDivide(0x3f800000,0x3fffffff,flags)==0x3f000001);
         require(eeMultiply(0x3fc00000,0x3f800001)==0x3fc00001);
         require(eeMultiply(0xbfc00000,0x3f800001)==0xbfc00001);
         require(eeMultiply(0x7fffffff,0x40000000)==0x7fffffff);

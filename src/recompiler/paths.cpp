@@ -235,11 +235,12 @@ int main(int argc, char** argv) try {
     }
     // Split the cold graph by guest address. Stable partitions let Ninja
     // retain unaffected objects when additional roots are discovered.
-    constexpr unsigned parts=12;
-    ostringstream chunks[parts];
-    if(catalog){
+    const unsigned parts=catalog?12:argc==8?6:(argc==6 || argc==7)?3:0;
+    vector<ostringstream> chunks(parts);
+    if(parts){
         for(auto& chunk:chunks)chunk<<"#include \"machine.hpp\"\n"<<output.view();
         output.str("");
+        output<<"// PAL parts "<<parts<<"\n";
     }
     ofstream gaps(string(argv[4])+".gaps");
     set<unsigned> emitted;
@@ -260,7 +261,7 @@ int main(int argc, char** argv) try {
                 if(!branch && !indirect && op!=2 && op!=3 && w!=12 && !eret && !trap)continue;
                 ostringstream block;
                 emitRange(block,[&](unsigned addr){lastRead=addr;return code(addr);},start,(w==12 || eret || trap)?pc:pc+4,true);
-                if(catalog){
+                if(parts){
                     chunks[(start>>4)%parts]<<block.view();
                     output<<"void run_"<<hex<<start<<dec<<"(Machine&);\n";
                 }else output<<block.view();
@@ -299,7 +300,7 @@ int main(int argc, char** argv) try {
             gaps<<hex<<start<<".."<<lastRead<<" "<<e.what()<<"\n";
         }
     }
-    if(catalog){
+    if(parts){
         for(unsigned i=0;i<parts;++i)
             writeChanged(string(argv[4])+"."+to_string(i)+".cpp",chunks[i].view());
     }

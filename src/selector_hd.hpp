@@ -69,7 +69,9 @@ void draw(GraphicsBus& bus,unsigned page,Point p,Point q,Point r,GraphicsBus::Ve
         });
         if(raw!=cached){
             cached=raw;
-            videoScale(raw.data(),full.data(),rows);
+            // Keep the original texture in the cache for the next comparison.
+            const int videoRows=compactVideoRows(raw.data(),rows);
+            videoScale(raw.data(),full.data(),videoRows,videoRows!=rows);
         }
         buf.resize(active*height);
         for(int y=0;y<height;++y)std::copy_n(full.data()+y*width+margin,active,buf.data()+y*active);
@@ -82,9 +84,28 @@ void draw(GraphicsBus& bus,unsigned page,Point p,Point q,Point r,GraphicsBus::Ve
         // The two triangles of the full-screen strip share a single affine UV map.
         static std::vector<uint32_t> raw(640*480),previous,filtered(active*height);
         auto tint=_mm_mul_ps(unpack((a.rgba&0xff00ff00)|((a.rgba&255)<<16)|((a.rgba>>16)&255)),_mm_set1_ps(1.f/128));
-        for(int y=0;y<480;y++)for(int x=0;x<640;x++)
-            raw[y*640+x]=pack(_mm_mul_ps(unpack(sample(x,y)),tint));
-        if(raw!=previous){
+        // A fade changes the tint, not the pixel indices. Apply the same
+        // rounding once per palette entry, then reuse the decoded background
+        // only if both the tinted palette and every source page match.
+        const unsigned entries=fmt==19?256:16;
+        for(unsigned i=0;i<entries;++i)
+            palette[i]=pack(_mm_mul_ps(unpack(palette[i]),tint));
+        static std::array<uint32_t,256> lastPalette{};
+        static std::vector<uint8_t> blocks;
+        static uint64_t lastTex=0;
+        const auto data=bus.vram.data()+base*256;
+        const size_t bytes=std::min<size_t>(bus.vram.size()-base*256,
+            (479/(fmt==19?64:128)*(stride/2)+5)*8192);
+        const bool changed=lastTex!=tex || blocks.size()!=bytes ||
+            std::memcmp(lastPalette.data(),palette,entries*sizeof(uint32_t)) ||
+            std::memcmp(blocks.data(),data,bytes);
+        if(changed){
+            for(int y=0;y<480;y++)for(int x=0;x<640;x++)raw[y*640+x]=sample(x,y);
+            blocks.assign(data,data+bytes);
+            std::copy_n(palette,entries,lastPalette.begin());
+            lastTex=tex;
+        }
+        if(changed && raw!=previous){
             previous=raw;
             static std::vector<uint32_t> full(width*height);
             scale(raw.data(),full.data(),480);

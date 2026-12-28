@@ -1,8 +1,8 @@
 #requires -Version 7.0
 param(
     [Parameter(Mandatory)][ValidatePattern('^menu-(en|fr|de|it|es)-[0-9a-f-]{36}$')][string]$Run,
-    [Parameter(Mandatory)][ValidateRange(550,9999)][int]$Field,
-    [ValidateRange(551,10000)][int]$Next,
+    [Parameter(Mandatory)][ValidateRange(550,99999)][int]$Field,
+    [ValidateRange(551,100000)][int]$Next,
     [switch]$Stop,
     [ValidatePattern('^\d+=\d+(:\d+(:-?\d+)?)?(,\d+=\d+(:\d+(:-?\d+)?)?)*$')][string]$Taps='0=0'
 )

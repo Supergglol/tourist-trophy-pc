@@ -7,6 +7,22 @@ void emitRange(ostream& o, Read read, unsigned start, unsigned end, bool fallthr
         unsigned op=w>>26, a=w>>21&31,b=w>>16&31,d=w>>11&31,k=w&65535;
         string x=reg(a), y=reg(b), z=reg(d), u=to_string(k);
         string addr="uint32_t("+x+")+("+to_string(int16_t(k))+")";
+        // ADDIU computes a guest register value. Only effective memory accesses
+        // can map private kernel storage to physical RAM.
+        if(op!=9 && start>=0x80074000u && start<0x80077000u)addr="palKernelData("+addr+")";
+        if(start>=0x80075000 && start<0x80075300 && op==16){
+            if(a==4 && (d==0 || d==2 || d==3 || d==5 || d==10)){
+                o<<"s.palCp0["<<d<<"]=uint32_t("<<y<<");\n";return;
+            }
+            if(!a && b && (d==0 || d==2 || d==3 || d==5 || d==6 || d==10)){
+                if(d==6)o<<y<<"=sx(s.wired);\n";
+                else o<<y<<"=sx(s.palCp0["<<d<<"]);\n";
+                return;
+            }
+            if(w==0x42000001 || w==0x42000002 || w==0x42000006 || w==0x42000008){
+                o<<"s.palTlbOperation("<<(w&63)<<");\n";return;
+            }
+        }
         if(op==17 && a==16 && (w&63)==6 && !b){o<<"s.fp["<<(w>>6&31)<<"]=s.fp["<<d<<"];\n";return;}
         if(op==17 && a==16 && ((w&63)==40 || (w&63)==41)){
             o<<"s.fp["<<(w>>6&31)<<"]=(eeOrder(s.fp["<<d<<"])"<<((w&1)?"<":">")<<"eeOrder(s.fp["<<b<<"]))?s.fp["<<d<<"]:s.fp["<<b<<"];\n";return;
@@ -226,12 +242,14 @@ void emitRange(ostream& o, Read read, unsigned start, unsigned end, bool fallthr
                "else{s.status&=~2u;s.pc=s.epc;}return;\n";
         } else if(op==1 && (w>>16&30)==24)emit(w);
         else if(w==0x00600008 && !read(pc+4)){
-            check(pc+4==end && !read(pc+4));o<<"s.pc=uint32_t(s.lo[3]);return;\n";pc+=4;
+            check(pc+4==end && !read(pc+4));o<<"s.pc=uint32_t(s.lo[3]);s.traceIndirect("<<pc<<"u,s.pc);return;\n";pc+=4;
         }else if((w&0xfc1fffff)==0x0000f809){
             check(pc+4==end);
-            o<<"auto dest=uint32_t("<<reg(w>>21&31)<<"); s.lo[31]="<<pc+8<<";\n";
+            o<<"auto dest=uint32_t("<<reg(w>>21&31)<<"); s.lo[31]=";
+            if(pc&0x80000000u)o<<"sx("<<pc+8<<"u);\n";
+            else o<<pc+8<<";\n";
             emit(read(pc+4));
-            o<<"s.pc=dest;return;\n";pc+=4;
+            o<<"s.pc=dest;s.traceIndirect("<<pc<<"u,dest);return;\n";pc+=4;
         }
 #ifdef TT_CORE_EXTENSIONS
         else if((w>>18)==0x1140){
@@ -245,7 +263,7 @@ void emitRange(ostream& o, Read read, unsigned start, unsigned end, bool fallthr
         }else if((w&0xfc1fffff)==8){
             check(pc+4==end);
             o<<"auto dest=uint32_t("<<reg(w>>21&31)<<");\n";
-            emit(read(pc+4));o<<"s.pc=dest;return;\n";pc+=4;
+            emit(read(pc+4));o<<"s.pc=dest;s.traceIndirect("<<pc<<"u,dest);return;\n";pc+=4;
         }
 #endif
         else if(w>>16==0x4100){
@@ -262,7 +280,7 @@ void emitRange(ostream& o, Read read, unsigned start, unsigned end, bool fallthr
             o<<"s.pc="<<pc<<";return;\n";
         } else if(op==2 || op==3 || op==4 || op==5 || op==20 || op==21 || op==22 || op==23 || op==6 || op==7 || op==1 || w==0x03e00008){
             check(pc+4<=end);
-            unsigned dest=(w&0x3ffffff)<<2;
+            unsigned dest=((pc+4)&0xf0000000u)|((w&0x3ffffff)<<2);
             if(op==4 || op==5 || op==20 || op==21 || op==22 || op==23 || op==6 || op==7 || op==1){
                 dest=pc+4+4*int16_t(w);
                 if(op==6 || op==22){check(!(w>>16&31));o<<"bool take=int64_t("<<reg(w>>21&31)<<")<=0;\n";}else if(op==7 || op==23){
@@ -273,7 +291,8 @@ void emitRange(ostream& o, Read read, unsigned start, unsigned end, bool fallthr
                 } else if((w>>21&31)==(w>>16&31)) o<<"bool take="<<(op==4 || op==20)<<";\n";
                 else o<<"bool take="<<reg(w>>21&31)<<(op!=5 && op!=21?"==":"!=")<<reg(w>>16&31)<<";\n";
             }
-            if(op==3) o<<"s.lo[31]="<<pc+8<<";\n";
+            if(op==3 && (pc&0x80000000u))o<<"s.lo[31]=sx("<<pc+8<<"u);\n";
+            else if(op==3)o<<"s.lo[31]="<<pc+8<<";\n";
             if(!op) o<<"auto target=uint32_t(s.lo[31]);\n";
             if((op==20 || op==21 || op==22 || op==23 || (op==1 && (w>>16&31)>=2)) && read(pc+4))o<<"if(take) ";
             emit(read(pc+4));

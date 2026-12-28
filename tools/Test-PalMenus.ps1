@@ -2,12 +2,12 @@
 param(
     [ValidateSet('en','fr','de','it','es')][string[]]$Languages=@('en','fr','de','it','es'),
     [ValidatePattern('^\d+=\d+(:\d+(:-?\d+)?)?(,\d+=\d+(:\d+(:-?\d+)?)?)*$')][string]$Taps='1150=2,1200=4096',
-    [ValidateRange(1230,10000)][int]$Limit=1500,
+    [ValidateRange(1230,100000)][int]$Limit=1500,
     [int[]]$Shots=@(489,1174,1290,1499),
     [switch]$Card,[switch]$ResumeCard,[switch]$SeparateProfiles,
     [string]$CardCopy,
     [switch]$StaticOnly,
-    [ValidateRange(0,9999)][int]$PauseField=0,
+    [ValidateRange(0,99999)][int]$PauseField=0,
     [ref]$RunPrefix,
     [ValidatePattern('^\d+=\d+(:\d+(:-?\d+)?)?(,\d+=\d+(:\d+(:-?\d+)?)?)*$')][string]$TapsP2
 )

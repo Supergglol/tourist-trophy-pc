@@ -1318,9 +1318,49 @@ int main(int argc,char** argv) try {
         {0x1009c7c,0x1009d0c},
         {0x10058f4,0x1005918},
     };
-    emitRange(out,[&](unsigned pc){return code(pc-0x80075000+0x1037e00);},0x80075000,0x80075034);
-    // The guest copies this handler from the ELF data segment to KSEG0.
-    emitRange(out,[&](unsigned pc){return code(pc-0x80076000+0x1037630);},0x80076000,0x80076034);
+    // Code only. The trailing ID/address tables and alignment bytes are data.
+    // Keep the original table lookups intact at 75000 and 76000.
+    vector<unsigned> kernel;
+    struct KernelSpan {unsigned base,source,first,limit;};
+    constexpr KernelSpan spans[]={
+        {0x80074000,0x1036e68,0x80074000,0x8007467c},
+        // Keep TLBWR and its successor independently dispatchable for replay.
+        {0x80075000,0x1037e00,0x80075000,0x800750ac},
+        {0x80075000,0x1037e00,0x800750ac,0x800750b0},
+        {0x80075000,0x1037e00,0x800750b0,0x800752d8},
+        {0x80076000,0x1037630,0x80076000,0x80076668},
+        {0x80076000,0x1037630,0x80076680,0x800766bc},
+        {0x80076000,0x1037630,0x800766c0,0x800766e8}
+    };
+    // Collect targets across gaps before emitting any span.
+    set<unsigned> starts{0x80074088u,0x80074138u,0x80074350u,0x80075108u,
+                         0x800751a8u,0x800762a0u,0x80076488u};
+    for(auto [base,source,first,limit]:spans){
+        auto read=[&](unsigned pc){return code(source+pc-base);};
+        starts.insert(first);
+        starts.insert(limit);
+        for(unsigned pc=first;pc<limit;pc+=4){
+            const auto w=read(pc), op=w>>26;
+            bool branch=op==1 || (op>=4 && op<=7) || (op>=20 && op<=23);
+            if(branch || op==2 || op==3 || (!op && ((w&63)==8 || (w&63)==9))){
+                if(branch)starts.insert(pc+4+4*int16_t(w));
+                if(op==3 || op==2)starts.insert(((pc+4)&0xf0000000u)|((w&0x3ffffff)*4));
+                starts.insert(pc+8);
+                pc+=4;
+            }
+        }
+    }
+    for(auto [base,source,first,limit]:spans){
+        auto read=[&](unsigned pc){return code(source+pc-base);};
+        for(auto it=starts.lower_bound(first);*it<limit;++it){
+            unsigned pc=*it;
+            const unsigned last=*next(it)-4;
+            check(last<limit);
+            kernel.push_back(pc);
+            try{emitRange(out,read,pc,last,true);}
+            catch(...){cerr<<"PAL kernel "<<hex<<pc<<".."<<last<<endl;throw;}
+        }
+    }
     // Direct control flow of the PAL loader. Never infer targets of indirect jumps.
     const auto fixedCount=ranges.size();
     set<unsigned> seen;
@@ -1352,7 +1392,9 @@ int main(int argc,char** argv) try {
         cout<<hex<<start<<".."<<end<<endl;
         emitRange(out,code,start,end,index++>=fixedCount || end==0x1000d60);
     }
-    out<<"bool executeBlock(Machine& s){switch(s.pc){case 0x80075000:run_80075000(s);return true;case 0x80076000:run_80076000(s);return true;\n";
+    out<<"bool executeBlock(Machine& s){switch(s.pc){\n";
+    for(unsigned pc:kernel)
+        out<<"case 0x"<<hex<<pc<<":run_"<<pc<<"(s);return true;\n";
     for(auto [start,end]:ranges)
         out<<"case "<<dec<<start<<":run_"<<hex<<start<<"(s);return true;\n";
     out<<"default:return false;}}\n";

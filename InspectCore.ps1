@@ -59,9 +59,12 @@ try {
     $child.UseShellExecute=$false
     $child.RedirectStandardInput=$true
     if(!$Generate){return}
-    [IO.File]::WriteAllBytes((Join-Path $Build 'core-local.bin'),$buf)
+    $image=Join-Path $Build 'core-local.bin'
+    if(![IO.File]::Exists($image) -or ![Linq.Enumerable]::SequenceEqual([IO.File]::ReadAllBytes($image),$buf)){
+        [IO.File]::WriteAllBytes($image,$buf)
+    }
     $child.FileName=Join-Path $Build 'lift.exe'
-    $child.Arguments='--core core.inc'
+    $child.Arguments='--core core.pending.inc'
     $worker=[Diagnostics.Process]::Start($child)
     try {
         $pipe=$worker.StandardInput.BaseStream
@@ -69,6 +72,11 @@ try {
         $worker.StandardInput.Close()
         $worker.WaitForExit()
         if($worker.ExitCode){throw 'CORE worker failed'}
+        $pending=Join-Path $Build 'core.pending.inc'
+        $current=Join-Path $Build 'core.inc'
+        if(![IO.File]::Exists($current) -or ![Linq.Enumerable]::SequenceEqual([IO.File]::ReadAllBytes($current),[IO.File]::ReadAllBytes($pending))){
+            [IO.File]::Copy($pending,$current,$true)
+        }
     } finally { $worker.Dispose() }
 } finally {
     if(!$proc.HasExited){$proc.Kill()}

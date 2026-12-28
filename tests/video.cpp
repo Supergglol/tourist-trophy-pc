@@ -3,6 +3,10 @@
 #include <iostream>
 using namespace std::chrono_literals;
 int main(){
+    static_assert(PalVideo::scanoutInterval(1327,1328)==20ms);
+    static_assert(PalVideo::scanoutInterval(1327,1329)==40ms);
+    static_assert(PalVideo::scanoutInterval(2,2)==0ms);
+    static_assert(PalVideo::scanoutInterval(600,1)==0ms);
     PalVideo v;
     v.advance(20ms-1ns);
     if(v.fields || v.csr())return 1;
@@ -38,5 +42,26 @@ int main(){
             if(dst[i]!=(x>=margin && x<width-margin?0x456789u:0u))return 10;
         }
     }
-    std::cout<<"PAL field cadence, phase, mask, acknowledgement and reset passed\n";
+    for(int y=0;y<512;++y)
+        for(int x=0;x<640;++x)src[y*640+x]=uint32_t((y/2)*640+x);
+    src.back()^=1;
+    rows=src;
+    if(compactVideoRows(src.data(),512)!=512 || src!=rows)return 11;
+    src.back()^=1;
+    if(compactVideoRows(src.data(),512)!=256)return 12;
+    for(unsigned i=0;i<640*256;++i)if(src[i]!=i)return 13;
+    rows=src;
+    if(compactVideoRows(src.data(),256)!=256 || src!=rows)return 14;
+    // Each decoded pair is horizontally uniform. Once compacted, a sharp
+    // colour transition between pairs needs scaling only, no chroma bleed.
+    for(int y=0;y<512;++y)
+        std::fill_n(src.data()+y*640,640,y<256?0x80559855u:0x80a567a5u);
+    if(compactVideoRows(src.data(),512)!=256)return 15;
+    std::vector<uint32_t> reference(width*height);
+    scale(src.data(),reference.data(),256);
+    videoScale(src.data(),dst.data(),256,true);
+    if(dst!=reference)return 16;
+    videoScale(src.data(),dst.data(),256);
+    if(dst==reference)return 17;
+    std::cout<<"PAL field cadence, phase, mask, acknowledgement, reset and video rows passed\n";
 }

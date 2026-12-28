@@ -15,6 +15,7 @@ static int replay(char** argv){
         in.read(reinterpret_cast<char*>(b.data()),b.size());
     };
     auto g=std::make_unique<GraphicsBus>();
+    GraphicsBus::SceneWindow sceneWindow(*g);
     palHD::enabled=std::getenv("TT_REPLAY_HD")!=nullptr;
     palHD::owner=nullptr;
     if(palHD::enabled)for(auto& page:palHD::pages)page.clear();
@@ -56,6 +57,7 @@ static int replay(char** argv){
                   <<" "<<std::hex<<g->vif1IRQ<<std::dec<<" "<<g->vif1Tail.size()<<"\n";
         }
         if(dump && before!=g->triangles){
+            GraphicsBus::sceneBarrier();
             std::ofstream ppm(std::string(argv[2])+"."+std::to_string(count)+".ppm",std::ios::binary);
             ppm<<"P6\n640 256\n255\n";
             std::array<char,640*3> row;
@@ -66,6 +68,7 @@ static int replay(char** argv){
             }
         }
         if(std::getenv("TT_WATCH_GEOMETRY")){
+            GraphicsBus::sceneBarrier();
             static std::ofstream state("build/pixel.log");
             auto pixel=[&](unsigned page,unsigned mask){
                 unsigned x;
@@ -76,6 +79,7 @@ static int replay(char** argv){
         }
         ++count;
     }
+    GraphicsBus::sceneBarrier();
     read(g->display);
     if(palHD::enabled)g->recordFrame(3);
     double ms=std::chrono::duration<double,std::milli>(Clock::now()-start).count();

@@ -5,6 +5,54 @@
 #include <fstream>
 int main() try {
     {
+        // A zero mask selects the original generic decoder for every lane.
+        // Compare odd padded lengths, signed inputs and delta carry, including W.
+        auto fast=std::make_unique<GraphicsBus>();
+        auto reference=std::make_unique<GraphicsBus>();
+        std::array<uint8_t,4096> payload{};
+        for(unsigned i=0;i<payload.size();++i)payload[i]=uint8_t(i*193+117);
+        for(unsigned op:{0x64,0x65,0x68,0x69,0x6a,0x6c,0x6e})
+            for(unsigned mode:{0,2})for(unsigned count:{1,3,17,256}){
+                unsigned imm=0x8005|(op==0x6e?0x4000:0);
+                fast->vifTop=reference->vifTop=128;
+                fast->vifMode=reference->vifMode=mode;
+                fast->vifRow=reference->vifRow={0x80000000u,1,0xfffffff0u,37};
+                GraphicsBus::Bytes a(payload),b(payload);
+                fast->unpack(op,imm,count,a);
+                reference->unpack(op|16,imm,count,b);
+                GraphicsBus::check(a.size()==b.size() && fast->vifRow==reference->vifRow &&
+                                   fast->vuData==reference->vuData);
+            }
+    }
+    {
+        // Compare a whole-page clear against two unaligned half-width draws.
+        for(unsigned z:{80,240})for(unsigned zfmt:{0,1})for(uint32_t mask:{0u,0x00ffffffu,0xa53c67c9u}){
+            auto render=[=](unsigned width){
+                auto g=std::make_unique<GraphicsBus>();
+                std::memset(g->vram.data(),0x76,g->vram.size());
+                g->gs[0]=6;g->gs[1]=0x831274afu;
+                g->gs[0x4c]=(uint64_t(mask)<<32)|0x000a00f0;
+                g->gs[0x4e]=(zfmt<<24)|z;
+                g->gs[0x40]=0x1ff0000027f0000ull;
+                g->gs[0x47]=0x30000;
+                for(unsigned x=0;x<64;x+=width){
+                    g->vertex(x*16,false);
+                    g->vertex(0x2244668804000000ull+(x+width)*16,true);
+                }
+                return g;
+            };
+            // Aliasing surfaces require identical pixel order, so only
+            // compare alternate strip widths when the surfaces are disjoint.
+            if(z!=240)GraphicsBus::check(render(64)->vram==render(32)->vram);
+            else {
+                auto g=render(64);
+                uint32_t first;
+                std::memcpy(&first,g->vram.data()+240*8192,4);
+                GraphicsBus::check((first&0xffffff)==0x446688);
+            }
+        }
+    }
+    {
         auto g=std::make_unique<GraphicsBus>();
         std::vector<uint32_t> scan;
         g->display[9]=0x114a0;

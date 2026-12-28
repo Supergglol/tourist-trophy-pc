@@ -72,6 +72,7 @@ static void captureScene(GraphicsBus& g,unsigned channel,GraphicsBus::Bytes data
 }
 }
 void GraphicsBus::recordFrame(unsigned channel,Bytes data){
+    if(channel==3)sceneBarrier();
     if(palHD::sampling)return;
     static bool sceneHD=[]{
         auto value=std::getenv("TT_SCENE_HD");

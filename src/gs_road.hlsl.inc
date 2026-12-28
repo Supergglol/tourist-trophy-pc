@@ -16,6 +16,14 @@ uint index4(uint x,uint y,uint base,uint stride){
 int edge(int2 a,int2 b,int2 c){int2 d=b-a,e=c-a;return d.x*e.y-d.y*e.x;}
 int bias(int2 a,int2 b){return int(b.y>a.y || (b.y==a.y && b.x<=a.x));}
 uint4 channels(uint c){return (c>>uint4(0,8,16,24))&255;}
+// Materialize each depth product before summing it. Canonicalizing signed
+// zero through its bits blocks contraction on drivers that otherwise differ
+// from the CPU by one Z unit at an integer boundary.
+precise double rounded(double v){
+    uint lo,hi;
+    asuint(v,lo,hi);
+    return asdouble(lo,(hi&0x7fffffffu)==0u && lo==0u ? 0u : hi);
+}
 precise double interp(double a,double b,double c,double wa,double wb,double wc){
     precise double v=a*wa+b*wb+c*wc;
     return v;
@@ -33,6 +41,13 @@ precise double divide(double n,double d){
     return result;
 }
 uint coord(uint j,uint delta,uint size,double wa,double wb,double wc,double divisor){
+    uint region=jobs[j+(delta==2?11:18)];
+    if(region!=0){
+        precise double num=interp(double(asfloat(jobs[j]))*size,double(asfloat(jobs[j+8]))*size,
+                                  double(asfloat(jobs[j+16]))*size,wa,wb,wc);
+        precise double value=divide(num,divisor);
+        return uint(min(max(value,double(region&1023)),double((region>>10)&1023)));
+    }
     if((wa==0 || jobs[j]==jobs[j+delta]) && (wb==0 || jobs[j+8]==jobs[j+8+delta]) &&
        (wc==0 || jobs[j+16]==jobs[j+16+delta]))return 0;
     precise double numerator=interp(double(asfloat(jobs[j]))*size,double(asfloat(jobs[j+8]))*size,
@@ -60,21 +75,29 @@ void main(uint3 group:SV_GroupID,uint3 tid:SV_GroupThreadID){
         if(ea<bias(b,c) || eb<bias(c,a) || edge(a,b,pos)<bias(a,b))continue;
         precise double wa=divide(ea,jobs[j+28]),wb=divide(eb,jobs[j+28]),wc=1.0L-wa-wb;
         uint3 zf=uint3(jobs[j+2],jobs[j+10],jobs[j+18]);
-        uint z=uint(interp(zf.x&0xffffff,zf.y&0xffffff,zf.z&0xffffff,wa,wb,wc));
+        precise double za0=rounded(double(zf.x&0xffffff)*wa);
+        precise double zb0=rounded(double(zf.y&0xffffff)*wb);
+        precise double zc0=rounded(double(zf.z&0xffffff)*wc);
+        precise double zz=(za0+zb0)+zc0;
+        uint z=uint(zz);
         if(z<(depth&0xffffff))continue;
+        uint pal=jobs[j+31],bank=(pal>>16)&15,mode=pal>>20;
+        uint4 texel=0;
+        uint flags=jobs[j+30];
+        if(mode!=1){
         precise double d=interp(asfloat(jobs[j+6]),asfloat(jobs[j+14]),asfloat(jobs[j+22]),wa,wb,wc);
-        uint t=jobs[j+29],flags=jobs[j+30];
+        uint t=jobs[j+29];
         uint u=coord(j+4,2,1u<<((t>>26)&15),wa,wb,wc,d);
         uint v=coord(j+5,1,1u<<(((t>>30)|(flags<<2))&15),wa,wb,wc,d);
         uint index=index4(u,v,t&16383,(t>>14)&63);
-        uint pal=jobs[j+31],bank=pal>>16;
         uint row=bank*2+index/8,col=index&7;
         if(pal&0x8000){
             index+=16*bank;
             col=(index&7)+((index&16)>>1);
             row=((index&8)>>3)+((index&224)>>4);
         }
-        uint4 texel=channels(ram[(pal&16383)*64+addr(col,row,1)]);
+        texel=channels(ram[(pal&16383)*64+addr(col,row,1)]);
+        }
         uint4 l=channels(jobs[j+3]),m=channels(jobs[j+11]),n=channels(jobs[j+19]);
         uint4 color=n;
         if(any(l!=n)||any(m!=n)){
@@ -85,11 +108,20 @@ void main(uint3 group:SV_GroupID,uint3 tid:SV_GroupThreadID){
         }
         uint4 src=texel; if((flags&8)==0)src=min(uint4(255,255,255,255),(color*texel)>>7);
         if(!(flags&4))src.w=color.w;
-        if(src.w<=32)continue;
+        if(mode==1)src=color;
+        if(mode<2 && src.w<=(jobs[j+7]>>24))continue;
         uint fog=uint(interp(zf.x>>24,zf.y>>24,zf.z>>24,wa,wb,wc));
         uint3 rgb=src.xyz; if(fog!=255)rgb=(src.xyz*fog+channels(jobs[j+7]).xyz*(255-fog))/255;
-        pixel=rgb.x|(rgb.y<<8)|(rgb.z<<16)|(src.w<<24);
-        depth=(depth&0xff000000)|(z&0xffffff);
+        if(mode==2){
+            int3 old=int3(channels(pixel).xyz);
+            rgb=uint3(clamp(old+(((int3(rgb)-old)*int(src.w))>>7),0,255));
+            pixel=(pixel&0xff000000)|rgb.x|(rgb.y<<8)|(rgb.z<<16);
+        }else if(mode==3){
+            pixel=(pixel&0xffffff00)|rgb.x;
+        }else{
+            pixel=rgb.x|(rgb.y<<8)|(rgb.z<<16)|(src.w<<24);
+            depth=(depth&0xff000000)|(z&0xffffff);
+        }
         changed=true;
     }
     if(changed){ram[za]=depth;ram[ca]=pixel;}
