@@ -5,8 +5,9 @@
 #include <chrono>
 #include <iostream>
 #include <memory>
+#include <optional>
 
-static int replay(char** argv){
+static int replay(char** argv,std::optional<GraphicsBus::SceneWindow>& session){
     gsCompute::counters={};
     std::ifstream in(argv[1],std::ios::binary);
     in.exceptions(std::ios::badbit|std::ios::failbit);
@@ -15,9 +16,16 @@ static int replay(char** argv){
         in.read(reinterpret_cast<char*>(b.data()),b.size());
     };
     auto g=std::make_unique<GraphicsBus>();
-    GraphicsBus::SceneWindow sceneWindow(*g);
+    // The game owns one raster pool for the entire session. A CPU-only
+    // SceneWindow owns no bus reference. GPU chaining and asynchronous
+    // drawing require a local guard that drains before this bus is freed.
+    std::optional<GraphicsBus::SceneWindow> local;
+    const bool fifoReplay=std::getenv("TT_FIFO_REPLAY")!=nullptr;
+    if(fifoReplay || std::getenv("TT_GPU_CHAIN") || std::getenv("TT_DRAW_THREAD"))local.emplace(*g);
+    else if(!session)session.emplace(*g);
     palHD::enabled=std::getenv("TT_REPLAY_HD")!=nullptr;
     palHD::owner=nullptr;
+    palHD::videoBase[0]=palHD::videoBase[1]=nullptr;
     if(palHD::enabled)for(auto& page:palHD::pages)page.clear();
     unsigned id;
     read(id);GraphicsBus::check(id==frameCapture::magic);
@@ -25,6 +33,8 @@ static int replay(char** argv){
     using Clock=std::chrono::steady_clock;
     auto start=Clock::now();
     unsigned count=0;
+    Clock::duration packetTime{};
+    uint64_t payloadBytes=0;
     const bool profile=std::getenv("TT_REPLAY_TIMINGS")!=nullptr;
     std::ofstream timing;
     if(profile)timing.open(std::string(argv[2])+".times");
@@ -32,14 +42,19 @@ static int replay(char** argv){
     const unsigned pageIndex=dump?std::strtoul(dump,nullptr,10):0;
     GraphicsBus::check(pageIndex<=512-80); // 640x256 PSMCT32, ten pages per row
     std::vector<uint8_t> data;
+    const char* watch=std::getenv("TT_WATCH_BYTE");
+    const auto address=watch?std::stoul(watch,nullptr,0):0ul;
+    GraphicsBus::check(address<g->vram.size());
+    unsigned previous=g->vram[address];
     for(;;){
         unsigned channel,n;
         read(channel);
         if(channel==3)break;
         read(n);GraphicsBus::check(n<=32*1024*1024 && (channel==1 || channel==2));
         data.resize(n);if(n)read(data);
-        auto packetStart=profile?Clock::now():Clock::time_point{};
-        auto before=g->triangles;
+        payloadBytes+=n;
+        auto packetStart=Clock::now();
+        auto before=fifoReplay?0u:g->triangles;
         if(channel==1){
             // Exercise the runtime IRQ path when the recorded packet is
             // exactly the suffix retained at the preceding interrupt.
@@ -50,11 +65,26 @@ static int replay(char** argv){
                 g->vif1IRQ=0;g->vif1Tail.clear();
                 g->vif(1,data);
             }
+        }else if(fifoReplay){
+            g->dmaStream.assign(data.begin(),data.end());
+            g->recordFrame(2,g->dmaStream);
+            g->submitPath3(g->dmaStream);
         }else {if(palHD::enabled)g->recordFrame(2,data);g->submitPath3(data);}
+        if(fifoReplay && (profile || dump))GraphicsBus::sceneBarrier();
+        packetTime+=Clock::now()-packetStart;
         if(profile){
             auto us=std::chrono::duration_cast<std::chrono::microseconds>(Clock::now()-packetStart).count();
             timing<<count<<" "<<us<<" "<<g->triangles-before<<" "<<n<<" "<<channel
                   <<" "<<std::hex<<g->vif1IRQ<<std::dec<<" "<<g->vif1Tail.size()<<"\n";
+        }
+        if(watch){
+            GraphicsBus::sceneBarrier();
+            unsigned current=g->vram[address];
+            if(current!=previous)
+                std::cerr<<"watch byte "<<address<<" packet "<<count<<" path "<<channel
+                         <<" triangles "<<before<<".."<<g->triangles<<" value "<<previous<<"->"<<current
+                         <<" final_frame "<<std::hex<<g->gs[0x4c]<<std::dec<<"\n";
+            previous=current;
         }
         if(dump && before!=g->triangles){
             GraphicsBus::sceneBarrier();
@@ -79,9 +109,13 @@ static int replay(char** argv){
         }
         ++count;
     }
+    auto barrierStart=Clock::now();
     GraphicsBus::sceneBarrier();
+    packetTime+=Clock::now()-barrierStart;
     read(g->display);
+    const auto resolveStart=Clock::now();
     if(palHD::enabled)g->recordFrame(3);
+    const auto resolveTime=Clock::now()-resolveStart;
     double ms=std::chrono::duration<double,std::milli>(Clock::now()-start).count();
     std::vector<uint32_t> rgb(g->rgb.size());
     std::vector<uint8_t> vram(g->vram.size());
@@ -92,11 +126,22 @@ static int replay(char** argv){
         std::cerr<<"First VRAM difference at page "<<at/8192<<" byte "<<at%8192
                  <<" expected "<<unsigned(*diff.first)<<" actual "<<unsigned(*diff.second)<<"\n";
     }
+    if(std::getenv("TT_REPLAY_RAW")){
+        std::ofstream out(std::string(argv[2])+".raw",std::ios::binary);
+        out.exceptions(std::ios::badbit|std::ios::failbit);
+        auto dumpState=[&](auto& v){
+            auto bytes=frameCapture::bytes(v);
+            out.write(reinterpret_cast<const char*>(bytes.data()),bytes.size());
+        };
+        dumpState(g->rgb);dumpState(g->vram);dumpState(g->gs);dumpState(g->vu0);dumpState(g->vu1);
+    }
     writeFieldBmp(g.get(),argv[2]);
     if(palHD::enabled){
         ++g->flips;
-        std::vector<uint32_t> pixels(palHD::width*palHD::height);
-        const bool direct=palHD::display(pixels.data(),g->flips);
+        std::vector<uint32_t> pixels(palHD::width*palHD::height),finished(pixels.size());
+        const auto hdStart=Clock::now();
+        auto video=g->flips==palHD::sceneFrame && !palHD::scenePixels.empty()?nullptr:palHD::directVideo(g->flips);
+        const bool direct=video || palHD::display(pixels.data(),g->flips);
         --g->flips;
         const bool field=(g->display[2]&3)==3 && ((g->display[10]>>44)&2047)==511 &&
                          (g->gs[0x40]>>48&2047)==255;
@@ -109,7 +154,12 @@ static int replay(char** argv){
                 palHD::scale(progressive.data(),pixels.data(),512);
             }else palHD::render(src,pixels.data(),false);
         }
-        palHD::finish(pixels.data());
+        if(!(palHD::sceneFiltered && g->flips+1==palHD::sceneFrame)){
+            palHD::finishTo(video?video:pixels.data(),finished.data());
+            pixels.swap(finished);
+        }
+        const auto hdMs=std::chrono::duration<double,std::milli>(Clock::now()-hdStart).count();
+        std::cout<<"hd_post_ms "<<hdMs<<" ";
         std::ofstream out(std::string(argv[2])+".1080.bmp",std::ios::binary);
         out.exceptions(std::ios::badbit|std::ios::failbit);
         uint32_t size=uint32_t(pixels.size()*4);
@@ -118,9 +168,19 @@ static int replay(char** argv){
            .write(reinterpret_cast<char*>(pixels.data()),size);
         std::cout<<"1080p direct "<<direct<<" field "<<field<<" ";
     }
+    // replay_ms includes reading the capture and resizing packet buffers.
+    // The packet and resolve intervals measure work without that overhead.
+    if(std::getenv("TT_GRID_TIMINGS")){
+        const auto elapsed=std::chrono::duration<double,std::milli>(packetTime+resolveTime).count();
+        std::cerr<<"Stages flip "<<g->flips+1<<" render_ms "<<elapsed
+                 <<" resolve_ms "<<std::chrono::duration<double,std::milli>(resolveTime).count()
+                 <<" replay_overhead_ms "<<ms-elapsed<<"\n";
+    }
     auto gpu=gsCompute::counters;
     std::cout<<"flip "<<g->flips+1<<" packets "<<count<<" triangles "<<g->triangles
              <<" gpu_triangles "<<gpu.triangles<<" gpu_passes "<<gpu.completed<<" gpu_failures "<<gpu.failed
+             <<" packet_ms "<<std::chrono::duration<double,std::milli>(packetTime).count()
+             <<" packet_bytes "<<payloadBytes
              <<" replay_ms "<<ms<<" rgb_equal "<<(rgb==g->rgb)<<" vram_equal "<<(vram==g->vram)<<"\n";
     if(rgb!=g->rgb || vram!=g->vram)return 2;
     if(std::getenv("TT_REQUIRE_GPU") && (!gpu.completed || gpu.failed))return 3;
@@ -130,6 +190,7 @@ int main(int argc,char** argv) try {
     if(argc<3 || argc>4)throw std::runtime_error("frame_replay capture output.bmp [iterations]");
     int runs=argc==4?std::stoi(argv[3]):1;
     if(runs<1 || runs>1000)throw std::runtime_error("iterations outside 1..1000");
-    for(int i=0;i<runs;++i)if(int result=replay(argv))return result;
+    std::optional<GraphicsBus::SceneWindow> session;
+    for(int i=0;i<runs;++i)if(int result=replay(argv,session))return result;
     return 0;
 }catch(const std::exception& e){std::cerr<<e.what()<<"\n";return 1;}

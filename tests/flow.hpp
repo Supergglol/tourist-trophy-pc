@@ -1,4 +1,8 @@
 #include <optional>
+#ifdef TT_DESKTOP
+#include "../src/pal_diagnostics.hpp"
+#endif
+#include <unordered_map>
 #include "../src/pal_disc.hpp"
 #pragma once
 #include <chrono>
@@ -92,10 +96,43 @@ struct Session {
     unsigned dates=0;
     uint32_t osd=0;
     uint32_t dmaHandlers[6]{};
+#if defined(CORE_PASS) && !defined(TT_DESKTOP)
+    unsigned sifRearms=0,sifSignals=0,sifSignalId=0,normalSignals=0,normalId=0;
+#endif
     uint32_t ipuAlarmOwner{};
     uint32_t ipuHandler{},ipuArg{},ipuDmaArg{};
     unsigned installed=0;
-    unsigned semas=0,steps=0;
+    unsigned semas=0;
+    uint64_t steps=0;
+    uint64_t raceHits=0,catalogHits=0;
+    bool indexedDispatch=std::getenv("TT_LEGACY_DISPATCH")==nullptr;
+    unsigned traceField=[]{
+        auto p=std::getenv("TT_TRACE_EE_FIELD");
+        return p?unsigned(std::strtoul(p,nullptr,10)):0u;
+    }();
+    bool profileDispatch=std::getenv("TT_PROFILE_DISPATCH")!=nullptr;
+    // Sparse PC samples count transitions, not elapsed time. Vary the
+    // distance between observations so short loops do not phase lock.
+    bool sampleDispatch=profileDispatch || std::getenv("TT_SAMPLE_PC")!=nullptr;
+    uint64_t nextSample=sampleDispatch?4096:~uint64_t{};
+    uint32_t sampleState=1;
+    std::unordered_map<unsigned,unsigned> samples;
+    [[clang::noinline]] void samplePc(unsigned pc){
+        ++samples[pc];
+        sampleState=sampleState*1664525u+1013904223u;
+        nextSample+=2048+(sampleState>>20);
+    }
+    void flushPc(unsigned flip){
+        std::vector<std::pair<unsigned,unsigned>> ranked;
+        for(auto [pc,n]:samples)ranked.emplace_back(n,pc);
+        std::sort(ranked.rbegin(),ranked.rend());
+        std::ofstream out("pal-pc.log",std::ios::app);
+        out<<flip<<" steps "<<steps<<" unique "<<ranked.size();
+        for(size_t i=0;i<std::min<size_t>(16,ranked.size());++i)
+            out<<" "<<std::hex<<ranked[i].second<<std::dec<<"="<<ranked[i].first;
+        out<<"\n";
+        samples.clear();
+    }
     unsigned fieldsDelivered=0;
     // Retail EUR 2.20 kernel 80001588 registers two EE pointers.
     // INTC 2 (80001660) consumes them once, before the user callbacks.
@@ -130,10 +167,14 @@ struct Session {
     struct CoreThread {State state{}; unsigned base,size,priority; bool running=false;};
     std::vector<CoreThread> workers;
     unsigned mainPriority=0;
-    std::array<unsigned,96> history{};
+    // Power-of-two indexing on every transition, still report the last 96 PCs.
+    std::array<unsigned,128> history{};
     void logHistory(Machine& s){
+#ifdef TT_DESKTOP
+        try{GraphicsBus::sceneBarrier();}catch(...){}
+#endif
         std::cerr<<"CORE thread "<<current<<" fields "<<fieldsDelivered<<" flips "<<s.bus.flips<<" history "<<std::hex;
-        for(unsigned i=1;i<=history.size();i++)std::cerr<<history[(steps+i)%history.size()]<<" ";
+        for(unsigned i=96;i;--i)std::cerr<<history[(steps+1-i)%history.size()]<<" ";
         if(s.pc==0x4d40f8 || s.pc==0x4d3e80 || s.pc==0x4d3e40){
             if(GetEnvironmentVariableA("TT_DUMP_VU1",nullptr,0)>1){
                 std::ofstream dump("vu1-local.bin",std::ios::binary);
@@ -462,8 +503,9 @@ struct Session {
     struct UsbDriver {std::vector<uint8_t> data;uint32_t descriptor=0,sid=0;};
     std::array<UsbDriver,4> usbDrivers;
     std::vector<unsigned> pendingBgm;
-    std::vector<std::array<uint8_t,960>> pendingSpu2;
+    uint64_t spuPackets{};
     std::array<uint8_t,960> lastSpu2Frame{};
+    selectorAudio::Registers hostSpu;
     uint32_t selectorEnd=0;
     std::array<unsigned,24> selectorRemaining{};
     selectorAudio::SpuRam soundRam;
@@ -837,7 +879,75 @@ struct Session {
         entry.pc=r[4];entry.lo[28]=r[5];
         static_cast<State&>(s)=entry;
     }
-    bool advance(Machine& s) try {
+    // Validate the entire EE command source before changing the IOP mailbox.
+    // Payload descriptors precede the command and have their own RPC checks.
+    struct SifCommand { uint32_t src,len,cmd; };
+    SifCommand receiveCommand(Machine& s,uint32_t descriptor){
+        const uint32_t raw=s.read(descriptor,4);
+        const uint32_t src=raw>=0x20000000 && raw<0x22000000?raw-0x20000000:raw;
+        const uint32_t dest=s.read(descriptor+4,4),len=s.read(descriptor+8,4);
+        require(dest==mailbox && s.commandBuffer==dest &&
+                (len==20 || len==16 || len==64 || len==104) &&
+                s.read(descriptor+12,4)==0x44 && src<=s.ram.size()-len);
+        uint32_t cmd;
+        memcpy(&cmd,s.ram.data()+src+8,4);
+        if(cmd==0x80000009 || cmd==0x8000000a)require(len==64);
+        memcpy(inbox.data(),s.ram.data()+src,len);
+        return {src,len,cmd};
+    }
+#ifdef CORE_PASS
+    [[clang::noinline]] void observeEntry(Machine& s){
+        if(argv && (s.pc==0x1f2030 || s.pc==0x1f18a0 || s.pc==0x1f1fc4 || s.pc==0x1f1fb8)
+           && std::getenv("TT_TRACE_LICENSE")){
+            auto a=uint32_t(s.lo[5]);
+            std::cerr<<"License "<<std::hex<<s.pc<<" dst "<<s.lo[4]<<" src "<<a<<" ra "<<s.lo[31];
+            if(!(a&3) && a<=s.ram.size()-32)for(int j=0;j<8;++j)std::cerr<<" "<<s.read(a+4*j,4);
+            std::cerr<<std::dec<<"\n";
+        }
+        if(argv && s.pc==0x43a0d8 && (s.lo[17]==1 || !(s.lo[17]&255)) && s.lo[29]<=s.ram.size()-20)
+            std::cerr<<"ADC record "<<s.lo[17]<<"/"<<s.read(s.lo[29]+16,4)
+                     <<" source "<<std::hex<<s.lo[21]<<std::dec<<" step "<<steps<<"\n";
+        if(argv && s.pc==0x501f48 && s.lo[5]==0x42535550){
+            require(s.lo[6]==0x475138 && s.lo[7]==0x777c00);
+            usbServer=s.lo[4];
+        }
+        if(argv && s.pc==0x42b1c0 && s.lo[7]<s.ram.size()-128){
+            auto path=reinterpret_cast<const char*>(s.ram.data()+s.lo[7]);
+            if(*path && memchr(path,0,128))std::cerr<<"CORE lookup "<<path<<"\n";
+        }
+        if(s.pc==0x4ecbb0){
+            auto frame=s.lo[29];
+            require(s.lo[31]==s.pc && frame<=s.ram.size()-80 && s.lo[2]==frame);
+            for(unsigned i=0;i<80;i++)require(!s.ram[frame+i]);
+            require(dates==2 && !s.read(0x596520,8) && enabled && s.mode==0x382 && s.compare==65535 && installed==18 && semas==3);
+            checkedFrame=true;
+        }
+        if(s.pc==0x477f80 && constructors==308){
+            auto record=s.lo[4];
+            require(record<=s.ram.size()-40);
+            std::cerr<<"CORE callbacks "<<std::hex<<s.read(record,4)<<" "<<s.read(record+8,4)<<" "<<s.read(record+16,4)<<std::dec<<std::endl;
+        }
+        if(s.pc==0x50c82c){
+            require(constructors==308);
+        require(s.read(0x779cc0,4)==0x7aa800 && s.read(0x779cc4,4)==heapEnd);
+        require(s.timerReads==initialReads+1 && flushes==5 && copies==3);
+        require(!std::memcmp(&s.ram[0x76000],&s.ram[0x5a72d8],0x740));
+        require(s.read(0x5a6af0,4)==Session::table);
+        require(s.read(0x5a6b08,4)==1 && s.read(0x5a6b0c,4)==2);
+        require(heapStart==0x7aa7fc && s.lo[28]==0x627370);
+
+        }
+        if(s.pc==0x50c824){
+            require(constructors<308 && s.lo[16]==307-constructors);
+            ++constructors;
+        }
+    }
+#endif
+    // Nested callers own PC stop conditions. Only run() may chain, and only
+    // through ordinary indexed blocks before its next video boundary.
+    bool advance(Machine& s,const unsigned* boundary=nullptr) try {
+    nextBlock:
+
         s.routeBreak=palCommonVector[9]!=0;
         ++steps;
 #if defined(CORE_PASS) && !defined(TT_DESKTOP)
@@ -857,7 +967,35 @@ struct Session {
         }
 #endif
         if(argv)history[steps%history.size()]=s.pc;
+        if(steps==nextSample) [[unlikely]] samplePc(s.pc);
 #ifdef CORE_PASS
+        // Sample only guest RAM at entry to the relevant compiled blocks.
+        // Keep observations separate from JALR edges: a pointer is not a call.
+        if(s.traceTransfers && argv){
+            auto report=[&](unsigned site,unsigned address,unsigned value){
+                std::fprintf(stderr,"PAL guard %08x %08x %08x %08x\n",
+                    site,unsigned(s.pc),address,value);
+            };
+            auto sample=[&](unsigned site,unsigned addr){
+                if(!(addr&3) && addr<=s.ram.size()-4){
+                    uint32_t v;
+                    std::memcpy(&v,s.ram.data()+addr,4);
+                    report(site,addr,v);
+                }
+            };
+            switch(s.pc){
+            case 0x2cbef8:report(0x2cbf60,0,unsigned(s.lo[5]));break;
+            case 0x32ca98:sample(0x32cac4,unsigned(s.lo[16]));break;
+            case 0x33c364:sample(0x33c390,unsigned(s.lo[17]));break;
+            case 0x337a8c:report(0x337b10,unsigned(s.lo[29])+0x60,unsigned(s.lo[2])+8);break;
+            case 0x48911c:
+                for(unsigned i=0;i<7;++i)sample(0x489138,unsigned(s.lo[16])+84+12*i);
+                break;
+            case 0x50d350:sample(0x50d368,unsigned(s.lo[16])+12);break;
+            case 0x511788:sample(0x5117d8,0x5a81b8);break;
+            case 0x53ef08:sample(0x53ef68,0x57c60c);break;
+            }
+        }
         if(s.traceTransfers && argv && s.pc==0x42d250){
             const auto receiver=uint32_t(s.lo[4]);
             if(receiver<=s.ram.size()-0x34 && !(receiver&3)){
@@ -866,11 +1004,7 @@ struct Session {
                              uint32_t(s.lo[31])-8,receiver,tableAddr);
             }
         }
-        static const unsigned field=[]{
-            auto p=std::getenv("TT_TRACE_EE_FIELD");
-            return p?unsigned(std::strtoul(p,nullptr,10)):0u;
-        }();
-        if(field && s.bus.flips+1==field){
+        if(traceField && s.bus.flips+1==traceField){
             static std::ofstream trace("ee-field-local.bin",std::ios::binary);
             uint32_t row[64];
             row[0]=s.pc;
@@ -886,10 +1020,94 @@ struct Session {
         // This host watchdog never advances the guest clock.
         // A resumed licence can load TT mode directly before the usual menu reads.
         // Use the existing maximum once the card has supplied a full save.
-        const auto limit=argv ? 40000000ull+(loadedSave?12ull:std::min<uint64_t>(streamed/524288,12))*20000000ull
-                              : 10000000ull;
-        if(steps>=limit+videoProgress)throw std::runtime_error("transition budget");
+        // All budgets are at least 10M. Avoid touching the card and stream
+        // state in ordinary fields, retaining the exact threshold for loads.
+        if(steps>=10000000ull+videoProgress) [[unlikely]] {
+            const auto limit=argv ? 40000000ull+(loadedSave?12ull:std::min<uint64_t>(streamed/524288,12))*20000000ull
+                                  : 10000000ull;
+            if(steps>=limit+videoProgress)throw std::runtime_error("transition budget");
+        }
         #ifdef CORE_PASS
+        // A pending source is necessary but not sufficient. The slow path
+        // checks enables and acknowledges all sources in the original order.
+        if(argv && !idleIRQ && ((s.dmaStat&((s.dmaStat>>16))&14u) ||
+           (gsHandler && s.bus.finishPending) || s.bus.vif1IRQ)){
+            if(!deliverPending(s))return false;
+        }
+        // A single lookup for rare observation points on every EE transition.
+        // Match the full PC. Reject hash collisions when adding new entries.
+        struct Watch {unsigned pc;bool event;};
+        static constexpr auto watch=[]{
+            std::array<Watch,128> result{};
+            auto add=[&](unsigned pc,bool event){
+                auto& slot=result[(pc>>2)&127];
+                if(slot.pc)throw "EE observation collision";
+                slot={pc,event};
+            };
+            for(unsigned pc:{0x1f2030,0x1f18a0,0x1f1fc4,0x1f1fb8,0x43a0d8,0x501f48,
+                             0x42b1c0,0x4ecbb0,0x477f80,0x50c82c,0x50c824})add(pc,false);
+#ifdef TT_DESKTOP
+            for(unsigned pc:{0x2fa450,0x302860,0x302898,0x2fdee0,0x2639e0,0x304410,
+                             0x3044c0,0x111614})add(pc,true);
+#endif
+            return result;
+        }();
+        const auto& point=watch[(s.pc>>2)&127];
+        if(point.pc==s.pc && s.pc) [[unlikely]] {
+#ifdef TT_DESKTOP
+            if(point.event){if(argv)palLog::event(s.pc,unsigned(s.lo[5]));}
+            else
+#endif
+            observeEntry(s);
+        }
+        extern bool executeExtra(Machine&),executeLive(Machine&),executeMenu(Machine&),executeRace(Machine&);
+#ifndef TT_DESKTOP
+        // Test-only canTryLastLicense. Use the actual PAL predicate and
+        // restore the single grade byte before any further guest dispatch.
+        if(argv && padSequence && s.pc==0x2fa620 && s.lo[31]==0x2fac2c &&
+           s.lo[17]==9 && s.lo[5]==11 && std::getenv("TT_DEBUG_EXAM")){
+            const auto directory=_wgetenv(L"TT_TEST_CARD_DIR");
+            require(directory && std::filesystem::path(directory).filename().wstring().starts_with(L"debug-exam-"));
+            const unsigned addr=unsigned(s.lo[4]),base=unsigned(s.lo[21]);
+            require(base && base<=s.ram.size()-0xc08 && addr>base && addr<=base+0xc00 &&
+                    (addr-base)%4==0 && s.lo[16]>=2 && s.lo[16]<=10);
+            auto& grade=s.ram[addr];
+            const auto saved=grade;
+            std::cerr<<"DEBUG exam flip "<<s.bus.flips<<" lesson "<<s.lo[16]-1
+                     <<" original "<<unsigned(saved)<<" record "<<(addr-base)/4-1<<"\n";
+            if((grade>>4)>11)grade=0xb1;
+            try{require(executeRace(s));}
+            catch(...){grade=saved;throw;}
+            grade=saved;
+            return true;
+        }
+#endif
+        if(argv && indexedDispatch){
+            extern void (*palDispatch[])(Machine&);
+            const auto offset=s.pc-0x100000u;
+            if(offset<0x480000 && !(offset&3)){
+                if(auto fn=palDispatch[offset/4]){
+                    fn(s);
+                    if(boundary && s.bus.flips==*boundary)goto nextBlock;
+                    return true;
+                }
+            }
+            if(executeRace(s)){if(profileDispatch)++raceHits;return true;}
+        }else if(executeCore(s) || (argv && (executePaths(s) || executeExtra(s) || executeLive(s) || executeMenu(s) || executeRace(s))))return true;
+#endif
+
+        return serviceBlock(s);
+    }
+    catch(const Machine::BreakDelivery&){
+        // EUR 80000180 indexes the common table with Cause.ExcCode.
+        // k0 receives the vector, t9 is saved and restored by the veneer.
+        require(palCommonVector[9] && (s.cause&0x7c)==36 && (s.status&2));
+        s.pc=palCommonVector[9];
+        s.lo[26]=sx(s.pc);
+        return true;
+    }
+#ifdef CORE_PASS
+    [[clang::noinline]] bool deliverPending(Machine& s){
         // GIF source-chain tag interrupts synchronize the two paths. Let
         // the EE handler acknowledge its semaphore and resume a stalled VIF1.
         if(argv && !idleIRQ && (s.dmaStat&0x80008)==0x80008 && dmaHandlers[3]){
@@ -967,62 +1185,11 @@ struct Session {
                 static_cast<State&>(s)=suspended;
             }
         }
-        if(argv && (s.pc==0x1f2030 || s.pc==0x1f18a0 || s.pc==0x1f1fc4 || s.pc==0x1f1fb8)
-           && std::getenv("TT_TRACE_LICENSE")){
-            auto a=uint32_t(s.lo[5]);
-            std::cerr<<"License "<<std::hex<<s.pc<<" dst "<<s.lo[4]<<" src "<<a<<" ra "<<s.lo[31];
-            if(!(a&3) && a<=s.ram.size()-32)for(int j=0;j<8;++j)std::cerr<<" "<<s.read(a+4*j,4);
-            std::cerr<<std::dec<<"\n";
-        }
-        if(argv && s.pc==0x43a0d8 && (s.lo[17]==1 || !(s.lo[17]&255)) && s.lo[29]<=s.ram.size()-20)
-            std::cerr<<"ADC record "<<s.lo[17]<<"/"<<s.read(s.lo[29]+16,4)
-                     <<" source "<<std::hex<<s.lo[21]<<std::dec<<" step "<<steps<<"\n";
-        if(argv && s.pc==0x501f48 && s.lo[5]==0x42535550){
-            require(s.lo[6]==0x475138 && s.lo[7]==0x777c00);
-            usbServer=s.lo[4];
-        }
-        if(argv && s.pc==0x42b1c0 && s.lo[7]<s.ram.size()-128){
-            auto path=reinterpret_cast<const char*>(s.ram.data()+s.lo[7]);
-            if(*path && memchr(path,0,128))std::cerr<<"CORE lookup "<<path<<"\n";
-        }
-        if(s.pc==0x4ecbb0){
-            auto frame=s.lo[29];
-            require(s.lo[31]==s.pc && frame<=s.ram.size()-80 && s.lo[2]==frame);
-            for(unsigned i=0;i<80;i++)require(!s.ram[frame+i]);
-            require(dates==2 && !s.read(0x596520,8) && enabled && s.mode==0x382 && s.compare==65535 && installed==18 && semas==3);
-            checkedFrame=true;
-        }
-        if(s.pc==0x477f80 && constructors==308){
-            auto record=s.lo[4];
-            require(record<=s.ram.size()-40);
-            std::cerr<<"CORE callbacks "<<std::hex<<s.read(record,4)<<" "<<s.read(record+8,4)<<" "<<s.read(record+16,4)<<std::dec<<std::endl;
-        }
-        if(s.pc==0x50c82c){
-            require(constructors==308);
-        require(s.read(0x779cc0,4)==0x7aa800 && s.read(0x779cc4,4)==heapEnd);
-        require(s.timerReads==initialReads+1 && flushes==5 && copies==3);
-        require(!std::memcmp(&s.ram[0x76000],&s.ram[0x5a72d8],0x740));
-        require(s.read(0x5a6af0,4)==Session::table);
-        require(s.read(0x5a6b08,4)==1 && s.read(0x5a6b0c,4)==2);
-        require(heapStart==0x7aa7fc && s.lo[28]==0x627370);
-
-        }
-        if(s.pc==0x50c824){
-            require(constructors<308 && s.lo[16]==307-constructors);
-            ++constructors;
-        }
-        extern bool executeExtra(Machine&),executeLive(Machine&),executeMenu(Machine&),executeRace(Machine&);
-        static const bool indexed=std::getenv("TT_LEGACY_DISPATCH")==nullptr;
-        if(argv && indexed){
-            extern void (*palDispatch[])(Machine&);
-            const auto offset=s.pc-0x100000u;
-            if(offset<0x480000 && !(offset&3)){
-                if(auto fn=palDispatch[offset/4]){fn(s);return true;}
-            }
-            if(executeRace(s))return true;
-        }else if(executeCore(s) || (argv && (executePaths(s) || executeExtra(s) || executeLive(s) || executeMenu(s) || executeRace(s))))return true;
+        return true;
+    }
 #endif
-
+    // Keep service temporaries and exception cleanup off the indexed path.
+    [[clang::noinline]] bool serviceBlock(Machine& s){
         if(executeBlock(s))return true;
         auto& r=s.lo;
         switch(s.pc){
@@ -1032,7 +1199,11 @@ struct Session {
             require(current==1 && r[3]==120 && !s.sifArmed);
             startReceiver();s.sifArmed=true;break;
         case 0x4fe354: case 0x1021194:
-            require(int32_t(r[3])==-120 && !s.sifArmed);s.sifArmed=true;break;
+            require(int32_t(r[3])==-120 && !s.sifArmed);
+#if defined(CORE_PASS) && !defined(TT_DESKTOP)
+            ++sifRearms;
+#endif
+            s.sifArmed=true;break;
         case 0x4fe234: case 0x1021074:
             require(!dmaHandlers[5] && sent==(argv?5:4) && r[3]==107);
             s.sifArmed=false;resetStage=1;break;
@@ -1076,11 +1247,7 @@ struct Session {
                 arg=s.read(s.read(r[4],4),4);
             }
             auto descriptor=r[4]+16*(r[5]-1);
-            auto src=s.read(descriptor,4),dest=s.read(descriptor+4,4),len=s.read(descriptor+8,4);
-            if(src>=0x20000000 && src<0x22000000)src-=0x20000000;
-            require(dest==mailbox && s.commandBuffer==dest && (len==20 || len==16 || len==64 || len==104) && s.read(descriptor+12,4)==0x44 && src<=s.ram.size()-len);
-            memcpy(inbox.data(),&s.ram[src],len);
-            uint32_t cmd;memcpy(&cmd,inbox.data()+8,4);
+            auto [src,len,cmd]=receiveCommand(s,descriptor);
             if(argv){
                 if(sent<512 || (s.bus.flips>=850 && cmd==0x80000009))std::cerr<<"CORE SIF "<<sent<<" cmd "<<std::hex<<cmd<<" arg "<<(len>=36?s.read(src+32,4):0)<<" handler "<<dmaHandlers[5]<<std::dec<<std::endl;
                 if(cmd==0x80000009 && coreService(s.read(src+32,4))==~0u)return false;
@@ -1090,9 +1257,16 @@ struct Session {
                     std::cerr<<"CORE LOADFILE "<<reinterpret_cast<const char*>(&s.ram[data+8])<<" args "<<s.read(data,4)<<"\n";
                 }
                 if((sent<512 || (s.bus.flips>=850 && s.read(src+52,4)!=serverToken+24*128)) && cmd==0x8000000a && s.read(src+52,4)>=serverToken+14*128){
+#ifdef TT_DESKTOP
+                    static const bool detailRpc=std::getenv("TT_TRACE_RPC")!=nullptr;
+                    if(detailRpc || sent<512){
+#endif
                     std::cerr<<"Module RPC "<<(s.read(src+52,4)-serverToken)/128<<" op "<<std::hex<<s.read(src+32,4)<<" out "<<s.read(src+40,4)<<" bytes "<<s.read(src+44,4)<<" args ";
                     if(r[5]==2)for(unsigned i=0;i<std::min(64u,unsigned(s.read(r[4]+8,4)));i+=4)std::cerr<<s.read(s.read(r[4],4)+i,4)<<" ";
                     std::cerr<<std::dec<<"\n";
+#ifdef TT_DESKTOP
+                    }
+#endif
                 }
                 if(cmd==0x8000000a && s.read(src+52,4)!=serverToken &&
                    !(s.read(src+52,4)==serverToken+11*128 && s.read(src+32,4)==0) &&
@@ -1107,7 +1281,7 @@ struct Session {
                    !(s.read(src+52,4)==serverToken+19*128 && (s.read(src+32,4)<=2 || s.read(src+32,4)==4 || s.read(src+32,4)==5)) &&
                    !(s.read(src+52,4)==serverToken+15*128 && s.read(src+32,4)<=1) &&
                    !(s.read(src+52,4)==serverToken+14*128 && s.read(src+32,4)<=3) &&
-                   !(s.read(src+52,4)==serverToken+13*128 && (s.read(src+32,4)==254 || s.read(src+32,4)==21 || s.read(src+32,4)==1 || s.read(src+32,4)==13 || card.mount())) &&
+                   s.read(src+52,4)!=serverToken+13*128 && // MCSERV checks mount after decoding the size.
                    !(s.read(src+52,4)==serverToken+9*128 && (s.read(src+32,4)==0x80001363 || s.read(src+32,4)==0x80001304 || s.read(src+32,4)==0x80001301 || s.read(src+32,4)==0x80001303 || s.read(src+32,4)==0x8000131a)) &&
                    !(s.read(src+52,4)==serverToken+0x400 && (s.read(src+32,4)==255 || !s.read(src+32,4))) &&
                    !(s.read(src+52,4)==serverToken+0x100 && s.read(src+32,4)==34)){
@@ -1157,28 +1331,24 @@ struct Session {
                             auto keys=s.read(data+4,4);
                             static const bool testTrack=std::getenv("TT_TEST_TRACK_OUTPUT")!=nullptr;
                             const bool audio=presentFrame || testTrack;
-                            if(audio)for(unsigned v=0;v<24;++v)
-                                if(!(keys&(1u<<v)))selectorAudio::tracks[v].stop();
+                            if(audio)hostSpu.apply(lastSpu2Frame,[&](unsigned id,const auto& c,bool restart){
+                                auto& t=selectorAudio::tracks[id];
+                                if(restart || !c.active)t.stop();
+                                if(!c.active)return;
+                                const auto* sample=(c.playing&15)?nullptr:soundRam.read(c.playing);
+                                selectorAudio::track(id,sample,soundRam.available(c.playing),c.pitch,c.left,c.right);
+                                static const bool trace=std::getenv("TT_TRACE_SPU_KEYS")!=nullptr;
+                                if(trace && restart)std::cerr<<"SPU KON "<<s.bus.flips<<" voice "<<id
+                                    <<" address "<<std::hex<<c.playing<<std::dec<<" pitch "<<c.pitch
+                                    <<" started "<<bool(t.sample)<<"\n";
+                            });
+                            // Guest ENDX timing is independent of host audio.
                             for(unsigned v=0;v<24;++v)if(keys&(1u<<v)){
                                 auto record=data+8+16*v;
                                 auto address=s.read(record+8,4);
                                 static const bool traceKeys=std::getenv("TT_TRACE_SPU_KEYS")!=nullptr;
                                 if(traceKeys)std::cerr<<"SPU key "<<s.bus.flips<<" voice "<<v<<" address "
                                     <<std::hex<<address<<std::dec<<" pitch "<<s.read(record+2,2)<<"\n";
-                                if(audio){
-                                    const uint8_t* src=nullptr;
-                                    size_t available=0;
-                                    if(!(address&15) && address-0x1e0000u>=soundRam.selectorLength){
-                                        src=soundRam.read(address);
-                                        available=soundRam.available(address);
-                                    }
-                                    const auto prev=selectorAudio::tracks[v].sample;
-                                    selectorAudio::track(v,src,available,s.read(record+2,2),
-                                        int16_t(s.read(record+4,2)),int16_t(s.read(record+6,2)));
-                                    if(traceKeys && src && src!=prev && selectorAudio::tracks[v].sample)
-                                        std::cerr<<"SPU started "<<s.bus.flips<<" voice "<<v<<" frames "
-                                                 <<selectorAudio::tracks[v].pcm.size()/2<<"\n";
-                                }
                                 if(address-0x1e0000u<soundRam.selectorLength){
                                     const auto* sample=soundRam.read(address);
                                     const size_t size=soundRam.selectorLength-(address-0x1e0000u);
@@ -1191,8 +1361,6 @@ struct Session {
                                     }
                                     selectorRemaining[v]=unsigned((end/16*28*4096+pitch-1)/pitch);
                                     selectorEnd&=~(1u<<v);
-                                    if(presentFrame)selectorAudio::play(v,sample,size,
-                                        s.read(record+2,2),int16_t(s.read(record+4,2)),int16_t(s.read(record+6,2)));
                                 }
                             }
                         }
@@ -1206,11 +1374,11 @@ struct Session {
                         if(coreService(0x53505550)!=24 || r[5]!=2 || s.read(src+32,4)!=5 ||
                            s.read(r[4]+4,4)!=requestBuffer+24*2048 || s.read(r[4]+8,4)!=960 ||
                            s.read(src+40,4) || s.read(src+44,4) || data>s.ram.size()-960)return false;
-                        auto& packet=pendingSpu2.emplace_back();
+                        std::array<uint8_t,960> packet;
                         memcpy(packet.data(),s.ram.data()+data,packet.size());
                         // 0x30b4 dispatches the three setters at 0x1b90.
                         memcpy(modules[11].data()+0x35c0,packet.data(),12);
-                        if(pendingSpu2.size()==1)std::cerr<<"PDISPU2 queued "<<packet.size()<<" bytes\n";
+                        if(++spuPackets==1)std::cerr<<"PDISPU2 queued "<<packet.size()<<" bytes\n";
                     }else if(argv && s.read(src+52,4)==serverToken+23*128 && s.read(src+32,4)==4){
                         // PDISTR 16c8 -> 1230 releases the shared MPG1/2 stream.
                         require(movie && !s.read(src+44,4));
@@ -1477,11 +1645,12 @@ struct Session {
                         // MCMAN export 21 reports a newly inserted card once.
                         s.store(s.read(src+40,4),4,present?(cardSeen?0:uint32_t(-1)):uint32_t(-12));
                         cardSeen|=present;
-                    }else if(argv && s.read(src+52,4)==serverToken+13*128 && s.read(src+32,4)!=254 && s.read(src+32,4)!=21 && (s.read(src+32,4)==13 || card.mount())){
+                    }else if(argv && s.read(src+52,4)==serverToken+13*128 && s.read(src+32,4)!=254 && s.read(src+32,4)!=21){
                         require(cardInitialized && r[5]==2 && s.read(src+44,4)==4);
                         unsigned op=s.read(src+32,4),data=s.read(r[4],4),bytes=s.read(r[4]+8,4);
                         require(bytes>=32 && bytes<=2048 && data<=s.ram.size()-bytes);
                         auto word=[&](unsigned n){return unsigned(s.read(data+4*n,4));};
+                        if(palCardNeedsMount(op,word(3),word(5)))require(card.mount());
                         auto ptr=[&](unsigned addr,unsigned size){
                             require(size<=s.ram.size() && addr<=s.ram.size()-size && (addr || !size));
                             return s.ram.data()+addr;
@@ -1489,17 +1658,17 @@ struct Session {
                         int rc=-5;
                         std::cerr<<"Card op "<<op<<" bytes "<<bytes<<" flip "<<s.bus.flips;
                         for(unsigned i=0;i<8;i++)std::cerr<<" "<<std::hex<<word(i)<<std::dec;
-                        if(op==2 || op==13 || op==14 || op==15){
+                        if(op==2 || op==12 || op==13 || op==14 || op==15 || op==18){
                             std::string key;
                             if(op!=13 || word(3)){
-                                if(op==13)require(card.mount());
                                 auto name=reinterpret_cast<const char*>(ptr(data+20,bytes-20));
                                 require(memchr(name,0,bytes-20));
                                 key=name;
-                                while(key.starts_with('/'))key.erase(0,1);
                                 std::cerr<<" path "<<key;
                             }
-                            if(op==14)rc=palCardSetInfoRpc(card,word(0),word(1),key,word(2),ptr(word(4),64));
+                            if(op==18)rc=palCardEntrySpaceRpc(card,word(0),word(1),key);
+                            else if(op==12)rc=palCardChangeDirRpc(card,word(0),word(1),key,ptr(word(4),1024));
+                            else if(op==14)rc=palCardSetInfoRpc(card,word(0),word(1),key,word(2),ptr(word(4),64));
                             else if(op==15)rc=palCardDeleteRpc(card,word(0),word(1),key,word(2));
                             else if(op==2)rc=(word(0) || word(1))?-12:card.open(key,word(2));
                             else{
@@ -1599,7 +1768,40 @@ struct Session {
                     unsigned service=argv?coreService(s.read(src+32,4)):sent-2;
                     reply[8]=cmd;reply[9]=serverToken+service*128;reply[10]=requestBuffer+service*2048;
                 }else require(sent==1 && len==16 && inbox[12]==1);
-                memcpy(&s.ram.at(eeBuffer),reply,(reply[0]+15)&~15u);
+                const auto replyBytes=(reply[0]+15)&~15u;
+                require(dmaHandlers[5] && eeBuffer && replyBytes<=sizeof(reply) &&
+                        eeBuffer<=s.ram.size()-replyBytes);
+                memcpy(&s.ram.at(eeBuffer),reply,replyBytes);
+#if defined(CORE_PASS) && !defined(TT_DESKTOP)
+                // Snapshot both sides before running the guest IRQ. The guest
+                // clears the size byte and may reuse the request during delivery.
+                static const bool traceRpc=std::getenv("TT_VERIFY_RPC")!=nullptr;
+                uint32_t event[72]{};
+                if(traceRpc && argv && len==64){
+                    event[0]=dmaHandlers[5];event[1]=eeBuffer;event[2]=sifRearms;
+                    event[3]=current;event[4]=s.pc;event[5]=s.sifArmed;
+                    memcpy(event+8,inbox.data(),64);
+                    memcpy(event+24,&s.ram[eeBuffer],64);
+                    event[40]=s.read(event[15],4);
+                    event[41]=s.read(event[15]+8,4);
+                    event[42]=sifSignals;
+                    event[43]=s.read(event[13]+16,4);
+                    event[52]=s.status;event[53]=normalSignals;
+                    event[54]=s.read(event[15]+28,4);
+                    event[55]=s.read(event[15]+32,4);
+                    if(event[54]==0x478c08){
+                        auto obj=event[55];
+                        event[56]=s.read(obj,4);
+                        event[57]=s.read(obj+52,4);
+                        event[58]=s.read(obj+56,4);
+                        event[59]=s.read(obj+60,4);
+                        event[60]=s.read(obj+64,4);
+                        event[61]=s.read(obj+0x3f8,4);
+                        event[62]=s.read(0x779d18+4*(event[56]&255),4);
+                        event[63]=s.read(0x779d18+4*(event[60]&255),4);
+                    }
+                }
+#endif
                 s.sifArmed=false;
                 State interrupted=s;
                 s.pc=dmaHandlers[5];r[31]=0;r[4]=5;
@@ -1607,6 +1809,30 @@ struct Session {
                 if(s.pc && argv)return false;
                 require(!s.pc && s.sifArmed && s.read(eeBuffer,1)==0);
                 static_cast<State&>(s)=interrupted;
+#if defined(CORE_PASS) && !defined(TT_DESKTOP)
+                if(event[0]){
+                    static std::ofstream trace("rpc-irq37.bin",std::ios::binary);
+                    event[6]=sifRearms-event[2];
+                    event[7]=(s.sifArmed?1u:0u)|(s.read(event[1],1)<<8)|
+                             (current==event[3]?2u:0u)|(s.pc==event[4]?4u:0u)|
+                             (eeBuffer==event[1]?8u:0u);
+                    event[44]=s.read(event[15],4);
+                    event[45]=s.read(event[15]+0x24,4);
+                    event[46]=s.read(event[15]+0x14,4);
+                    event[47]=sifSignals-event[42];
+                    event[48]=sifSignalId;
+                    event[49]=s.read(event[13]+16,4);
+                    event[50]=s.read(event[13]+24,4);
+                    event[51]=s.dmaStat;
+                    event[64]=normalSignals-event[53];event[65]=normalId;
+                    if(event[54]==0x478c08){
+                        event[66]=s.read(event[55]+52,4);
+                        event[67]=s.read(event[55]+60,4);
+                        event[68]=s.read(event[55]+0x3f8,4);
+                    }
+                    require(bool(trace.write(reinterpret_cast<const char*>(event),sizeof(event))));
+                }
+#endif
             }
             r[2]=++sent;break;
         }
@@ -1619,6 +1845,9 @@ struct Session {
         }
         case 0x4fdf94:{
             require(int32_t(r[3])==-67 && r[4]>=3 && r[4]<=semas);
+#if defined(CORE_PASS) && !defined(TT_DESKTOP)
+            ++sifSignals;sifSignalId=r[4];
+#endif
             signal(r[4]);r[2]=r[4];break;
         }
         case 0x4fdf74:
@@ -2032,6 +2261,9 @@ struct Session {
             require(current==3 && !noticeLocked && mainContext.pc==0x1020de4);
             dispatch(s,1);return true;
         case 0x4fdf84: case 0x1020dc4:
+#if defined(CORE_PASS) && !defined(TT_DESKTOP)
+            ++normalSignals;normalId=r[4];
+#endif
             if(argv && r[4]>3 && r[4]<=semas){
                 // Finish the interrupt chain before dispatching a woken worker.
                 signal(r[4]);r[2]=r[4];s.pc+=4;return idleIRQ || schedule(s);
@@ -2286,7 +2518,7 @@ struct Session {
 #ifdef CORE_PASS
             // Only dispatch additional static code after explicit host services.
             extern bool executeCatalog(Machine&);
-            if(argv && executeCatalog(s))return true;
+            if(argv && executeCatalog(s)){if(profileDispatch)++catalogHits;return true;}
             if(argv && localStep.run(s))return true;
 #endif
             if(argv)std::cerr<<"untranslated PC "<<std::hex<<s.pc<<" from "<<r[31]<<" args "<<r[4]<<" "<<r[5]<<" "<<r[6]<<" "<<r[7]<<std::dec<<std::endl;
@@ -2296,14 +2528,6 @@ struct Session {
             return false;
         }
         s.pc+=4;
-        return true;
-    }
-    catch(const Machine::BreakDelivery&){
-        // EUR 80000180 indexes the common table with Cause.ExcCode.
-        // k0 receives the vector, t9 is saved and restored by the veneer.
-        require(palCommonVector[9] && (s.cause&0x7c)==36 && (s.status&2));
-        s.pc=palCommonVector[9];
-        s.lo[26]=sx(s.pc);
         return true;
     }
     // Cooperative test: run the newly started worker to its first blocking wait.
@@ -2319,13 +2543,35 @@ struct Session {
     void run(Machine& s){
         try{
             auto last=s.bus.flips;
-            while(advance(s)){
+            const bool chain=argv && std::getenv("TT_CHAIN_EE");
+            const bool snapshot=argv && std::getenv("TT_PROFILE_STATE");
+            while(advance(s,chain?&last:nullptr)){
                 if(argv && s.bus.flips!=last){
                     last=s.bus.flips;
+#ifdef TT_DESKTOP
+                    palLog::checkpoint(last,s.pc,unsigned(s.lo[31]),steps);
+#endif
                     if(movieAudio.waiting())movieAudio.pump();
                     if(last%50==0 && std::getenv("TT_TIMINGS")){
                         std::ofstream timing("pal-timing.log",std::ios::app);
                         timing<<GetTickCount64()<<" ms flip "<<last<<" steps "<<steps<<"\n";
+                        if(snapshot && last==400){
+                            std::ofstream out("pal-profile-state.bin",std::ios::binary);
+                            out.exceptions(std::ios::badbit|std::ios::failbit);
+                            auto save=[&](auto& v){out.write(reinterpret_cast<const char*>(&v),sizeof v);};
+                            save(s.pc);save(s.lo);save(s.hi);save(s.fp);save(s.acc);save(s.sa);
+                            save(s.cond);save(s.control);save(s.special);save(s.vf);save(s.vi);save(s.scratch);
+                            save(s.bus.vu0);save(s.bus.vu1);save(s.bus.vuData);save(s.bus.gs);
+                            auto buffer=[&](const auto& v){
+                                out.write(reinterpret_cast<const char*>(v.data()),v.size()*sizeof(v[0]));
+                            };
+                            buffer(s.ram);buffer(s.bus.vram);buffer(s.bus.rgb);
+                        }
+                        if(sampleDispatch)flushPc(last);
+                        if(profileDispatch)
+                            std::ofstream("pal-dispatch.log",std::ios::app)<<last<<" steps "<<steps
+                                <<" race "<<raceHits<<" catalog "<<catalogHits<<" fields "<<s.video.fields
+                                <<" delivered "<<fieldsDelivered<<"\n";
                         if(std::getenv("TT_TRACE_CADENCE"))
                             std::ofstream("pal-cadence.log",std::ios::app)<<last<<" "<<s.video.fields<<" "<<fieldsDelivered<<"\n";
                     }
@@ -2353,7 +2599,12 @@ struct Session {
                 }
             }
         }
-        catch(const std::exception& e){if(argv)logHistory(s);std::cerr<<"fault "<<std::hex<<s.pc<<" a0 "<<s.lo[4]<<" ra "<<s.lo[31]<<" steps "<<std::dec<<steps<<" "<<e.what()<<std::endl;throw;}
+        catch(const std::exception& e){
+#ifdef TT_DESKTOP
+            if(argv || !palLog::frame.load())palLog::checkpoint(s.bus.flips,s.pc,unsigned(s.lo[31]),steps);
+#endif
+            if(argv)logHistory(s);
+            std::cerr<<"fault "<<std::hex<<s.pc<<" a0 "<<s.lo[4]<<" ra "<<s.lo[31]<<" steps "<<std::dec<<steps<<" "<<e.what()<<std::endl;throw;}
         std::cerr<<"stopped at "<<std::hex<<s.pc<<std::dec<<" after "<<steps-1<<" transitions\n";
     }
 };
@@ -2481,7 +2732,7 @@ void testFlow(bool stream=false){
         std::cerr<<"PDISTR transferred "<<game.streamed<<" bytes\n";
         std::cerr<<"CORE TT.VOL reads "<<game.volumeReads<<" bytes "<<game.volumeReadBytes<<"\n";
         require(game.fieldsDelivered>=2 && game.cardInitialized && game.moduleCount>=14 && game.sent>=380);
-        require(!game.pendingSpu2.empty() && game.soundRam.transfers>=5);
+        require(game.spuPackets>0 && game.soundRam.transfers>=5);
         require(game.soundRam.firstAddress==0xa7040 && game.soundRam.firstLength==4976);
         require(game.pendingBgm.size()>=2 && game.pendingBgm[0]==0 && game.pendingBgm[1]==1);
         require(game.dbcBuffer && game.dbcChannels[0].first && game.dbcChannels[1].first && game.cdStatusBuffer);

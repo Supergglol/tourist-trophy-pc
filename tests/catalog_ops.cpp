@@ -1,14 +1,34 @@
 #include "../src/runtime/machine.hpp"
 #include "catalog_ops.inc"
+#include "pal_mmi_diff.hpp"
 namespace trap_test {
 #include "catalog_break.inc"
 }
 namespace eret_test {
 #include "catalog_eret.inc"
 }
+namespace div_test {
+#include "catalog_div.inc"
+}
 
 int main(){
     Machine m;
+    require(eeAdd(0x7f400000,0x7f400000)==0x7fc00000);
+    require(eeAdd(0x7f800000,0xff000000)==0x7f000000);
+    require(eeAdd(0xff800000,0x7f000000)==0xff000000);
+    require(eeAdd(0x7f800001,0xff800000)==0x74000000);
+    require(eeAdd(0x7fffffff,0xffffffff)==0);
+    require(eeAdd(0x7fffffff,0x7fffffff)==0x7fffffff);
+    struct DivCase { int32_t a,b,q,r; };
+    for(auto c : {DivCase{0,0,-1,0},DivCase{7,0,-1,7},DivCase{-7,0,1,-7},
+                  DivCase{INT32_MIN,0,1,INT32_MIN},DivCase{INT32_MIN,-1,INT32_MIN,0},
+                  DivCase{-17,5,-3,-2},DivCase{17,-5,-3,2},DivCase{-17,-5,3,-2}}){
+        m.lo[4]=uint32_t(c.a);m.lo[5]=uint32_t(c.b);m.lo[31]=0x100008;
+        div_test::run_0(m);
+        require(m.pc==0x100008 && m.special[0]==uint64_t(c.r) &&
+                m.special[1]==uint64_t(c.q) && m.lo[2]==uint64_t(c.q));
+    }
+    static_cast<State&>(m)=State{};
     m.lo[1]=0x80123450;
     m.cause=36; m.badVAddr=0x1234; m.badPAddr=0x5678; m.lo[6]=11;
     m.status=0x10003;
@@ -57,4 +77,5 @@ int main(){
     require(m.hi[3]==0xff && m.lo[11]==0xffffffff00ffffffull && m.hi[11]==0xffffffffffffff00ull);
     require(m.lo[8]==0x0000ffff0000001full && m.hi[8]==0x0000800000007c00ull);
     require(m.pc==0x12000000 && m.lo[3]==0xffffffffdeadbeefull); // JR uses pre-delay target
+    pal_mmi_diff::check(m);
 }

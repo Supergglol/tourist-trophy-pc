@@ -1,5 +1,6 @@
 #include "../src/pss_audio.hpp"
 #include "../src/spu_ram.hpp"
+#include "../src/selector_audio.hpp"
 
 // Synthetic ADPCM blocks only. No ISO access and no audio device.
 namespace {
@@ -22,6 +23,33 @@ Bytes packet(size_t bytes,bool first=true){
 }
 
 int main(){
+    selectorAudio::Registers regs{};
+    std::array<uint8_t,960> packet4{};
+    auto put=[&](unsigned p,uint32_t x){std::memcpy(packet4.data()+p,&x,4);};
+    unsigned events=0,starts=0,last=0;
+    auto run=[&]{regs.apply(packet4,[&](unsigned id,const auto&,bool start){
+        ++events;starts+=start;last=id;
+    });packet4.fill(0);};
+    constexpr unsigned b=0x1d0,p=b+8+23*16,key=1u<<23;
+    put(b+4,key);put(p,4096u<<16|15);put(p+4,0x1000fffe);put(p+8,0x3400);run();
+    if(events)return 90;
+    put(0,0x800);put(b+0x1b4,key);run();
+    auto& ch=regs.channels[47];
+    if(last!=47 || starts!=1 || !ch.active || ch.playing!=0x3400 || ch.left!=-2 || ch.right!=4096)return 91;
+    put(b+0x1b8,key);run();
+    if(events!=1 || !ch.active)return 92;
+    put(b+4,key);put(p,2048u<<16|9);put(p+8,0x4500);run();
+    if(ch.pitch!=2048 || ch.left!=-2 || ch.playing!=0x3400 || starts!=1)return 93;
+    put(b,0x1800);put(b+0x1b4,key);put(b+0x1b8,key);run();
+    if(starts!=2 || !ch.active || ch.playing!=0x4500)return 94;
+    put(b,0x1000);put(b+0x1b8,key);run();
+    if(ch.active || events!=4 || regs.channels[23].active)return 95;
+    selectorAudio::TrackVoice track;
+    track.lastPitch=4096;track.lastLeft=-2048;track.lastRight=8192;
+    if(!track.sameMix(4096,-2048,8192) || track.sameMix(4097,-2048,8192) ||
+       track.sameMix(4096,2048,8192) || track.sameMix(4096,-2048,8191))return 80;
+    track.stop();
+    if(track.sameMix(4096,-2048,8192))return 81;
     using namespace pssAudio;
     Stream s;
     auto push=[&](const Bytes& p){s.push(p.data(),p.size(),false);};

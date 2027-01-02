@@ -1,5 +1,19 @@
 # Tourist Trophy PAL para Windows x64
 
+## 72b · estado de la rama
+
+Tras [compilar](BUILD.md), abre Jugar.exe y elige Ultra rendimiento para probar el modo rápido. Marca la salida 16:9 si el juego emite vídeo anamórfico. F10 cambia la proporción, F9 muestra presentaciones por segundo y Esc cierra. En el lanzador, «Abrir registros» permite consultar ultima-partida.txt y ultima-incidencia.txt. Conserva una copia de PAL-Saves antes de cambiar de versión. [Resultados y tareas pendientes](docs/72b.md).
+
+## Prueba local independiente
+
+Si ya tienes la compilación de desarrollo en esta carpeta, abre `PROBAR-PAL-LOCAL.cmd`. Usa `Tourist Trophy TRRS.iso` junto al CMD. También puedes arrastrar tu ISO al CMD. El programa comprueba la imagen al inicio, lo que puede tardar varios segundos.
+
+Esta versión usa `build/PAL-Preview/Tourist Trophy.exe` y guarda la partida en `build/PAL-Preview/PAL-Saves`. Es normal que la primera vez pida crear los datos. Elige español, crea un piloto de prueba y espera a que termine el guardado. Cierra con Esc fuera del guardado y abre el mismo CMD para comprobar que se recupera el perfil. Conserva aparte cualquier tarjeta anterior.
+
+Para una prueba corta, entra en Modo Tourist Trophy y abre el garaje. Después prueba Autoescuela → Novato → Frenadas 1 o vuelve al menú principal para elegir Arcade. Si hay un bloqueo, anota la pantalla y el último botón. Conserva `build/PAL-Preview/PAL-Logs/prueba-visual.log` antes de abrir otra vez la aplicación.
+
+Si no hay mando XInput, haz clic en la ventana para usar el teclado. Usa las flechas, Intro para Start y W para aceptar. En Autoescuela también se usa S para confirmar y T para volver. En pista, W acelera, Espacio frena y A/D giran.
+
 ## Instalador experimental
 
 Ejecuta `Tourist-Trophy-PAL-Setup.exe` en Windows x64 y selecciona tu ISO original PAL v1.00 de 3.173.777.408 bytes. El asistente comprueba el SHA-256 antes de preparar las fuentes. Solo acepta `3eef5d72ffb9a6f949a6b98949f50ddba2f4cbab89bd8798860d81dd64e9efd1`.

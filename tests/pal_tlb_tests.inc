@@ -17,8 +17,8 @@
             require(m.pc==end);
         };
         // Check the direct kernel wrappers independently from the SDK.
-        for(bool refill:{true,false}){
-            const unsigned entry=refill?0x4fdc10:0x4fdc20;
+        for(unsigned entry:{0x4fdc10u,0x4fdc20u,0x1020a50u,0x1020a60u}){
+            const bool refill=entry==0x4fdc10 || entry==0x1020a50;
             const unsigned first=refill?1:4,last=refill?3:13;
             auto* vectors=refill?tlbSession.palRefillVector:tlbSession.palCommonVector;
             for(unsigned code:{first,last}){
@@ -145,6 +145,28 @@
             m.lo[4]=1;
             runTo(0x102c588,done);
             require(m.lo[2]==UINT64_MAX && m.epc==0x102c590);
+            {
+                auto savedWired=m.wired;
+                uint32_t cp0[11];
+                memcpy(cp0,m.palCp0,sizeof cp0);
+                unsigned saved[48][4];
+                memcpy(saved,m.tlb,sizeof saved);
+                memset(m.tlb,0,sizeof saved);
+                m.wired=31;
+                for(unsigned base:{0x100000u,0x200000u,0u,0u}){
+                    m.lo[4]=base;
+                    runTo(0x102c588,done);
+                    require(m.epc==0x102c590 && m.lo[2]==(base?31u:0u));
+                    require(m.wired==(base?32u:31u) && !m.tlb[31][0]);
+                    // CORE 5a7cd8: LUI e001 + ((index - 1) << 13).
+                    require(m.tlb[31][1]==(base?0x70004000u:0xe0010000u+(30u<<13)));
+                    require(m.tlb[31][2]==(base?(base>>6)|31u:0u));
+                    require(m.tlb[31][3]==(base?(base>>6)|95u:0u));
+                }
+                memcpy(m.tlb,saved,sizeof saved);
+                memcpy(m.palCp0,cp0,sizeof cp0);
+                m.wired=savedWired;
+            }
             m.lo[4]=0;m.lo[5]=0x41234007;m.lo[6]=0x81;m.lo[7]=0xc1;
             m.palTlbRandomSample=32;
             interruptCall(0x509cc0);

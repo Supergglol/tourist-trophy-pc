@@ -97,6 +97,133 @@ static void replay(const char* file,unsigned start,unsigned pc,unsigned dst,Tail
 static unsigned chains,streams,factories,formats;
 static unsigned objects;
 static unsigned paired;
+static unsigned arraySites,arrayChains;
+static void arrayCheck(const char* file,unsigned pc,unsigned control,
+                       std::initializer_list<unsigned> roots,Tail first,Tail second,
+                       Tail prologue,Tail size,Tail bounds,Tail success,Tail getter,
+                       Tail guard,Tail branch){
+    resetSnapshot(file);
+    constexpr unsigned sp=0x1d00000, out=0x1d01000;
+    require(roots.size()>0);
+    for(unsigned root:roots){
+        const unsigned begin=unsigned(m.read(root+20,4));
+        const unsigned n=(unsigned(m.read(root+24,4))-begin)/4;
+        const auto firstIndex=guard?0u:control;
+        const auto endIndex=guard?20u:control+1;
+        require(endIndex<=n);
+        for(unsigned i=firstIndex;i<endIndex;++i){
+            static_cast<State&>(m)=State{};
+            m.lo[29]=sp;
+            m.lo[16]=i;
+            const unsigned saved=guard?0x770000:0;
+            const unsigned prior=(!guard && i)?unsigned(m.read(unsigned(m.read(begin+(i-1)*4,4))+16,4)):0;
+            m.lo[17]=saved;
+            m.store(sp+(guard?0:64),4,root);
+            if(guard){
+                guard(m);
+                require(m.pc==0x436d50 && m.lo[4]==root);
+                size(m);
+                require(m.pc==control+8 && m.lo[2]==n);
+                branch(m);
+                require(m.pc==pc-20 && m.lo[5]==i);
+            }else{
+                m.store(sp+0x14c,4,out);
+                m.lo[2]=sx(prior);
+                if(i)m.store(out+(i==1?0x64:0x74),4,~prior);
+            }
+            first(m);
+            require(m.pc==0x436e98 && m.lo[31]==pc+8 && m.lo[4]==root && m.lo[5]==i);
+            if(!guard && i)require(m.read(out+(i==1?0x64:0x74),4)==prior);
+            prologue(m);
+            require(m.pc==0x436d50 && m.lo[29]==sp-32);
+            size(m);
+            require(m.pc==0x436eb4 && m.lo[2]==n);
+            bounds(m);
+            require(m.pc==0x436ed4);
+            success(m);
+            const unsigned slot=begin+i*4, item=unsigned(m.read(slot,4));
+            require(m.pc==pc+8 && m.lo[2]==slot && m.lo[29]==sp &&
+                    m.lo[16]==i && m.lo[17]==saved);
+            second(m);
+            require(m.pc==0x440810 && m.lo[31]==pc+36 && m.lo[4]==item);
+            getter(m);
+            require(m.pc==pc+36 && m.lo[2]==sx(unsigned(m.read(item+16,4))));
+            ++arrayChains;
+        }
+    }
+    arraySites+=2;
+}
+static unsigned switches,embedded,rootChecks,guardChecks;
+static void switchCheck(const char* file,unsigned pc,unsigned reg,unsigned bias,unsigned fallback,
+                        std::initializer_list<unsigned> targets,Tail run){
+    resetSnapshot(file);
+    auto verify=[&](uint64_t input,unsigned expected){
+        static_cast<State&>(m)=State{};
+        m.lo[reg]=input;
+        m.lo[31]=0x100008;
+        m.pc=pc;
+        run(m);
+        require(m.pc==expected && m.lo[31]==0x100008);
+    };
+    unsigned i=bias;
+    for(unsigned target:targets){verify(i++,target);++switches;}
+    if(bias){
+        for(unsigned v=0;v<256;++v)if(v<bias || v>=i){verify(v,fallback);++guardChecks;}
+    }else{
+        for(unsigned v:{i,i+1,0xffffffffu}){verify(v,fallback);++guardChecks;}
+        verify(1ull<<32,fallback);++guardChecks;
+    }
+}
+static void embeddedCheck(const char* file,unsigned pc,unsigned delta,unsigned dst,
+                          std::initializer_list<unsigned> roots,Tail run){
+    resetSnapshot(file);
+    require(roots.size()>0);
+    for(auto root:roots){
+        static_cast<State&>(m)=State{};
+        m.lo[19]=root;
+        m.lo[29]=0x1d00000;
+        m.lo[16]=0x1d01000;
+        m.lo[3]=0x1d02000;
+        run(m);
+        require(m.pc==dst && m.lo[31]==pc+8 && m.lo[5]==root+delta);
+        ++rootChecks;
+    }
+    ++embedded;
+}
+static unsigned receivers;
+static void receiverCheck(const char* file,unsigned pc,unsigned field,unsigned table,
+                          unsigned target,unsigned consumed,Tail setup,Tail dispatch){
+    resetSnapshot(file);
+    constexpr unsigned obj=0x1d00000, input=0x1d02000;
+    m.lo[29]=m.lo[4]=obj;
+    m.store(obj+field,4,0);
+    setup(m);
+    require(m.lo[18]==obj && m.read(obj+field,4)==table);
+    const unsigned sp=unsigned(m.lo[29]);
+    if(field==4){
+        require(sp==obj-0x3c0 && m.lo[19]==sp+16);
+        m.store(sp+16,4,input);
+        m.store(input,4,0x00636261);
+        m.lo[2]=3;
+    }else{
+        require(sp==obj-0x340);
+        m.lo[17]=12;
+        m.lo[20]=m.lo[23]=16;
+    }
+    const unsigned slot=unsigned(m.read(pc+4,4));
+    const unsigned rt=(slot>>16)&31,addr=sp+(slot&65535);
+    if((slot>>26)==49)m.store(addr,4,0x3f123456);
+    if((slot>>26)==31){
+        m.lo[rt]=0x123456789abcdef0ull;
+        m.hi[rt]=~m.lo[rt];
+    }
+    dispatch(m);
+    require(m.pc==target && m.lo[31]==pc+8 && m.lo[4]==obj);
+    if(field==4)require(m.read(sp+16,4)==input+consumed);
+    if((slot>>26)==49)require(m.fp[rt]==0x3f123456);
+    if((slot>>26)==31)require(m.read(addr,8)==m.lo[rt] && m.read(addr+8,8)==m.hi[rt]);
+    ++receivers;
+}
 static void pairedCheck(const char* file,unsigned pc,unsigned table,unsigned field,unsigned dst,Tail run){
     resetSnapshot(file);
     m.store(0x1d00000+field,4,0);
@@ -219,7 +346,10 @@ int main() try {
 #include "pal_indirect_test.inc"
     std::cout<<sites<<" sites, "<<sites*4<<" transfer checks, "<<replays<<" snapshot sequences\n";
     std::cout<<tableChecks<<" conditional table dispatches\n";
-    std::cout<<chains<<" accessor chains, "<<streams<<" stream callbacks, "<<factories<<" factory calls, "<<formats<<" formatter callbacks, "<<objects<<" object calls, "<<lookups<<" lookup calls, "<<paired<<" paired calls\n";
+    std::cout<<arraySites<<" array sites across snapshots\n"<<arrayChains<<" array chains\n";
+    std::cout<<switches<<" bounded entries, "<<embedded<<" embedded calls\n"
+             <<rootChecks<<" layout checks, "<<guardChecks<<" guard checks\n";
+    std::cout<<chains<<" accessor chains, "<<streams<<" stream callbacks, "<<factories<<" factory calls, "<<formats<<" formatter callbacks, "<<objects<<" object calls, "<<lookups<<" lookup calls, "<<paired<<" paired calls, "<<receivers<<" receiver calls\n";
     return !sites;
 } catch(const std::exception& e){
     std::cerr<<"After "<<sites<<" sites and "<<replays<<" replays, PC "<<std::hex<<m.pc<<" "<<e.what()<<"\n";

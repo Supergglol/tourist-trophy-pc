@@ -93,6 +93,15 @@
             s.pc=uint32_t(r[31]);
             return true;
         }
+        // SCES copies of the direct SetVTLBRefillHandler and
+        // SetVCommonHandler wrappers. Keep SCES EPC through ERET.
+        case 0x1020a50: case 0x1020a60:
+            r[3]=s.pc==0x1020a50?13u:14u;
+            s.pc+=4;
+            return true;
+        case 0x1020a58: case 0x1020a68:
+            s.pc=uint32_t(r[31]);return true; // JR ra, NOP
+        case 0x1020a54: case 0x1020a64:
         case 0x4fdc14: case 0x4fdc24:
         case 0x102c4dc: case 0x102c54c: case 0x102c56c: case 0x102c58c:
         case 0x509cb4: case 0x509cd4: case 0x102c4fc: case 0x509d24:
@@ -102,7 +111,8 @@
             constexpr unsigned entries[]={0x80075038,0x800750c8,0x80075108,
                                           0x80075158,0x800751a8};
             const auto pc=s.pc>=0x102c4dc?s.pc-(0x102c4d8u-0x509cb0u):s.pc;
-            const auto id=pc==0x4fdc14?13u:pc==0x4fdc24?14u:
+            const auto id=(pc==0x4fdc14 || pc==0x1020a54)?13u:
+                          (pc==0x4fdc24 || pc==0x1020a64)?14u:
                           pc==0x509cb4?85u:pc==0x509cd4?86u:87u+(pc-0x509d24)/0x20;
             require(r[3]==id);
             // EUR 80015500 entries 13/14 are resident BIOS routines.

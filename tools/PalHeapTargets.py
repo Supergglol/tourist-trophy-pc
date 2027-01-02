@@ -76,22 +76,45 @@ incoming=defaultdict(list)
 for p in range(0x100000,0x120000,4):
     if jal(p):incoming[jal(p)].append(p)
 
-def forwarded(pc,slot):
-    # Conditional on the callee preserving s0 and the installed table.
-    entry=funcs[bisect_right(funcs,pc)-1]
-    if word(entry+12)!=0x0080802d or word(pc-16)!=0x8e020064:return
-    if any(assigns(p,16) for p in range(entry+16,pc-16,4)):return
+def paths(use,reg,slot,depth):
+    # Follow the saved receiver back through a bounded number of helpers.
+    # Require an unambiguous entry copy before any control transfer.
+    entry=funcs[bisect_right(funcs,use)-1]
+    for save in range(entry,min(entry+40,use),4):
+        o,s,t,d,f=op(word(save))
+        if o in (1,2,3,4,5,6,7,20,21,22,23) or (not o and f in (8,9)):return
+        if assigns(save,reg):break
+    else:return
+    arg=next((x for x in range(4,8) if copyreg(save,x)==reg),None)
+    if not arg or any(assigns(p,arg) for p in range(entry,save,4)):return
+    for p in range(save+4,use,4):
+        o,s,t,d,f=op(word(p))
+        if assigns(p,reg) or (reg<16 and (o==3 or (not o and f==9))):return
     for caller in incoming[entry]:
-        for move in (caller+4,caller-4,caller-8):
-            reg=op(word(move))[1]
-            if reg not in range(16,24) or copyreg(move,reg)!=4:continue
-            if any(assigns(p,4) for p in range(move+4,caller+8,4)):continue
-            source=resolve(move,slot,reg)
+        for move in (caller+4,caller-4,caller-8,caller-12):
+            src=op(word(move))[1]
+            if src not in range(16,24) or copyreg(move,src)!=arg:continue
+            if any(assigns(p,arg) for p in range(move+4,caller+8,4)):continue
+            if any(word(p)>>26 not in (0,9,15,43,63) for p in range(move+4,caller,4)):continue
+            hop=(caller,move,src,save,arg,reg)
+            source=resolve(move,slot,src)
             if source:
-                return (pc-16,*source[1:-1],16,caller,move,reg)
+                yield source,[hop]
+            elif depth>1:
+                for source,chain in paths(move,src,slot,depth-1):
+                    yield source,chain+[hop]
+
+def forwarded(pc,slot):
+    for load in (pc-16,pc-20):
+        o,reg,t,_,_=op(word(load))
+        if o!=35 or signed(word(load))!=100 or not 4<=reg<=23:continue
+        if word(pc+4)!=(reg<<21)|0x42021:continue
+        if word(pc-12)!=(9<<26)|(t<<21)|(t<<16)|(slot-4):continue
+        for source,chain in paths(load,reg,slot,2):
+            return (load,*source[1:-1],reg,*chain[-1][:3]),chain
 with (build/'pal-heap-targets.tsv').open('w',encoding='ascii',newline='') as f:
     out=csv.writer(f,delimiter='\t')
-    out.writerow(('pc','start','target','alloc','call','ctor','store','table','reg','caller','move','argument'))
+    out.writerow(('pc','start','target','alloc','call','ctor','store','table','reg','caller','move','argument','path'))
     for row in read(build/'pal-indirect-resolution.tsv'):
         if row['status']!='pending':continue
         pc=int(row['pc'],16)
@@ -103,8 +126,9 @@ with (build/'pal-heap-targets.tsv').open('w',encoding='ascii',newline='') as f:
             slot=signed(word(pc-12))+4
         else:continue
         result=resolve(pc,slot)
-        if not result and row['expression']=='member:64/2d4':
-            result=forwarded(pc,slot)
+        chain=[]
+        if not result and row['expression'].startswith('member:64/'):
+            result,chain=forwarded(pc,slot) or (None,[])
         if result and row['expression']=='load:4':
             load=result[0]
             if pc-load not in (16,20,28):continue
@@ -113,5 +137,6 @@ with (build/'pal-heap-targets.tsv').open('w',encoding='ascii',newline='') as f:
             if word(load)>>16&31!=2 or op(word(pc+4))[1]!=result[-1]:continue
         if result:
             groups[result[4]].append(pc)
-            out.writerow([f'{v:x}' for v in (pc,*result)]+['']*(11-len(result)))
+            path=' '.join(','.join(f'{v:x}' for v in hop) for hop in chain)
+            out.writerow([f'{v:x}' for v in (pc,*result)]+['']*(11-len(result))+[path])
 print('Heap candidates',sum(map(len,groups.values())),{hex(k):len(v) for k,v in groups.items()})

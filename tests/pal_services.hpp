@@ -234,6 +234,25 @@ static int checkPalServices(){
                 transfer.sent==1 && transfer.eeBuffer==0x2200 &&
                 !std::memcmp(transfer.inbox.data(),m.ram.data()+0x2100,20));
     }
+    {
+        Session transfer;
+        m.commandBuffer=Session::mailbox;
+        for(unsigned cmd:{0x80000009u,0x8000000au}){
+            for(unsigned len:{16u,20u,64u,104u}){
+                m.store(0x2000,4,0x20002100);m.store(0x2008,4,len);
+                m.store(0x2100,4,len);m.store(0x2108,4,cmd);
+                transfer.inbox.fill(0x55);
+                auto before=transfer.inbox;
+                bool rejected=false;
+                try{transfer.receiveCommand(m,0x2000);}
+                catch(const std::runtime_error&){rejected=true;}
+                require(rejected==(len!=64));
+                if(rejected)require(transfer.inbox==before);
+                else require(!std::memcmp(transfer.inbox.data(),m.ram.data()+0x2100,64));
+            }
+        }
+        std::cerr<<"SIF DMA RPC packet checks 8/8\n";
+    }
 #include "thread_services.inc"
     std::cout<<cases<<" service checks, "<<failures<<" differences\n";
     return failures?1:0;

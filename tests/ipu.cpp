@@ -44,6 +44,125 @@ int main(){
     require(m.read(0x11004820,4)==120 && m.read(0x11004824,4)==8);
     require(m.read(0x11004860,4)==128 && m.read(0x11004834,4)==255 && m.bus.vif0IRQ);
     m.store(0x10003810,4,8);
+    // MPG.I at the last VU0 slot. The payload is opaque to the VIF decoder.
+    uint32_t mpg[]={0xca0101ff,0xffffffff,0xdeadbeef,0x01000101};
+    std::memcpy(m.ram.data()+0x1900,mpg,sizeof mpg);
+    m.store(0x1000e010,4,1);
+    m.store(0x10008010,4,0x1900);
+    m.store(0x10008020,4,1);
+    m.store(0x10008000,4,0x100);
+    require(m.bus.vif0IRQ==mpg[0] && m.bus.vif0Tail.size()==4 && !(m.dmaStat&1));
+    require(m.bus.uploaded[0]==8 && !std::memcmp(m.bus.vu0.data()+4088,mpg+1,8));
+    require(m.bus.vif0Cycle==0x104);
+    m.store(0x10003810,4,8);
+    require(!m.bus.vif0IRQ && m.bus.vif0Cycle==0x101 && (m.dmaStat&1) && m.bus.uploaded[0]==8);
+    // Truncated MPG must fail before signaling the interrupt or modifying VU0.
+    bool truncated=false;
+    try { m.bus.vif(0,{reinterpret_cast<const uint8_t*>(mpg),8}); }
+    catch(const std::runtime_error&){ truncated=true; }
+    require(truncated && !m.bus.vif0IRQ && m.bus.uploaded[0]==8);
+    // Two identical MPG.I commands must raise distinct VIF1 interrupts.
+    // The second payload replaces the first only after acknowledgement.
+    uint32_t pair[]={0xca0107ff,0xffffffff,0xdeadbeef,0,
+                     0xca0107ff,0x01000000,0xfeed0000,0x01000404};
+    std::memcpy(m.ram.data()+0x1a00,pair,sizeof pair);
+    const auto serial=m.bus.vif1Serial;
+    m.store(0x10009010,4,0x1a00);
+    m.store(0x10009020,4,2);
+    m.store(0x10009000,4,0x101);
+    for(unsigned i=0;i<2;++i){
+        require(m.bus.vif1IRQ==pair[0] && m.bus.vif1Serial==serial+i+1);
+        require(m.bus.vif1Tail.size()==20-i*16 && !(m.dmaStat&2));
+        require(m.bus.uploaded[1]==8*(i+1) && m.bus.vifCycle==0x101);
+        require(!std::memcmp(m.bus.vu1.data()+16376,pair+4*i+1,8));
+        m.store(0x10003c10,4,8);
+    }
+    require(!m.bus.vif1IRQ && m.bus.vif1Tail.empty() && (m.dmaStat&2));
+    require(m.bus.vifCycle==0x404 && m.bus.uploaded[1]==16 && m.bus.uploaded[0]==8);
+    // Chained VIF1 interrupts: control word, row, mask, masked UNPACK,
+    // then a terminal NOP.I. Payload words with bit 31 set are data.
+    uint32_t commands[]={0x81000101,0xb0000000,1,0x80000002,3,4,
+                         0xa0000000,0xc4,0xfc010020,0xffffffff,22,33,44,
+                         0,0,0x80000000};
+    m.bus.vuData[32]={5,6,7,8};
+    std::memcpy(m.ram.data()+0x1b00,commands,sizeof commands);
+    m.store(0x1000e010,4,2);
+    m.store(0x10009010,4,0x1b00);
+    m.store(0x10009020,4,4);
+    m.store(0x10009000,4,0x101);
+    const unsigned positions[]={0,1,6,8,15}, consumed[]={1,6,8,13,16};
+    for(unsigned i=0;i<5;++i){
+        require(m.bus.vif1IRQ==commands[positions[i]] && m.bus.vif1Serial==serial+3+i);
+        require(m.bus.vif1Tail.size()==sizeof commands-4*consumed[i] && !(m.dmaStat&2));
+        require(m.bus.vifCycle==0x101 && m.bus.vifRow[1]==(i>=1?0x80000002u:0u));
+        require(m.bus.vifMask==(i>=2?0xc4u:0u));
+        require(m.bus.vuData[32]==(i>=3?GraphicsBus::Quad{0xffffffff,0x80000002,33,8}:
+                                         GraphicsBus::Quad{5,6,7,8}));
+        m.store(0x10003c10,4,8);
+    }
+    require(!m.bus.vif1IRQ && m.bus.vif1Tail.empty() && (m.dmaStat&2));
+    bool shortUnpack=false;
+    try { m.bus.vif(1,{reinterpret_cast<const uint8_t*>(commands+8),16}); }
+    catch(const std::runtime_error&){ shortUnpack=true; }
+    require(shortUnpack && !m.bus.vif1IRQ && m.bus.vif1Serial==serial+7);
+    // VIF1 skip cycles. Source vectors remain contiguous even when a
+    // partial final group, holes and wrap at QW 1023 occur together.
+    // A following ITOP proves the decoder consumed precisely the payload.
+    {
+        using Q=GraphicsBus::Quad;
+        const Q blank{0xaaaa,0xbbbb,0xcccc,0xdddd};
+        const Q row{7,8,9,10};
+        const uint32_t mask=0xc1300c03;
+        for(unsigned wl:{1u,2u,3u,5u})for(unsigned cl:{wl,wl+1,wl+7,255u})
+        for(unsigned count:{1u,wl+1,2*wl+3})for(bool masked:{false,true}){
+            m.bus.vuData.fill(blank);
+            auto expected=m.bus.vuData;
+            uint32_t packet[64]={0x01000000u|(wl<<8)|cl,
+                                 0x30000000,row[0],row[1],row[2],row[3],
+                                 0x20000000,mask,
+                                 (masked?0x7c000000u:0x6c000000u)|(count<<16)|1022u};
+            unsigned cursor=9,dest=1022,cycle=0;
+            for(unsigned i=0;i<count;++i){
+                for(unsigned lane=0;lane<4;++lane){
+                    const unsigned input=0x80000000u+4*i+lane;
+                    packet[cursor++]=input;
+                    unsigned selector=masked?(mask>>(8*(cycle<3?cycle:3)+2*lane))&3:0;
+                    if(selector!=3)expected[dest][lane]=selector==1?row[lane]:input;
+                }
+                ++dest;
+                if(++cycle==wl){cycle=0;dest+=cl-wl;}
+                dest%=1024;
+            }
+            packet[cursor++]=0x040001f0;
+            m.bus.vifItop=0;
+            m.bus.vif(1,{reinterpret_cast<const uint8_t*>(packet),4*cursor});
+            require(m.bus.vifItop==0x1f0 && m.bus.vuData==expected);
+        }
+    }
+    // CL=1, WL=3: signed V4-8, current row, protected. The second
+    // cycle starts at QW 1 after wrap, then a single trailing input.
+    {
+        using Q=GraphicsBus::Quad;
+        const Q blank{99,98,97,96};
+        m.bus.vuData.fill(blank);
+        uint32_t fill[]={0x01000301,0x05000002,0x30000000,10,20,30,40,
+                         0x20000000,0x00ff5500,0x7e0703fe,
+                         0xff030201,0x08070605,0x0c0b0a09,0x04000215};
+        auto submit=[&](size_t n){m.bus.vif(1,{reinterpret_cast<const uint8_t*>(fill),4*n});};
+        bool missing=false;
+        try{submit(12);}catch(const std::runtime_error&){missing=true;}
+        require(missing && m.bus.vuData[1022]==blank && m.bus.vifRow==Q{10,20,30,40});
+        fill[8]=0;
+        bool ambiguous=false;
+        try{submit(14);}catch(const std::runtime_error&){ambiguous=true;}
+        require(ambiguous && m.bus.vuData[1022]==blank && m.bus.vifRow==Q{10,20,30,40});
+        fill[8]=0x00ff5500;
+        submit(14);
+        const Q a{11,22,33,39},b{16,28,40,47},c{25,38,51,59};
+        require(m.bus.vuData[1022]==a && m.bus.vuData[1023]==a && m.bus.vuData[0]==blank);
+        require(m.bus.vuData[1]==b && m.bus.vuData[2]==b && m.bus.vuData[3]==blank);
+        require(m.bus.vuData[4]==c && m.bus.vuData[5]==blank && m.bus.vifRow==c && m.bus.vifItop==0x215);
+    }
     auto enable=m.read(0x1000f520,4);
     m.store(0x1000f590,4,enable|0x10000);
     require(m.read(0x1000f520,4)==(enable|0x10000));

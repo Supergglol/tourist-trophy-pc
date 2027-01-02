@@ -53,7 +53,7 @@ void emitRange(ostream& o, Read read, unsigned start, unsigned end, bool fallthr
             o<<"s.fp["<<fd<<"]=eeMultiply(s.fp["<<d<<"],s.fp["<<b<<"]);\n";return;
         }
         if(op==17 && a==16 && func<=1){
-            o<<"s.fp["<<fd<<"]=std::bit_cast<uint32_t>(s.real("<<d<<")"<<(func==1?"-":"+")<<"s.real("<<b<<"));\n";return;
+            o<<"s.fp["<<fd<<"]=eeAdd(s.fp["<<d<<"],s.fp["<<b<<"]"<<(func?"^0x80000000u":"")<<");\n";return;
         }
         if(op==17 && a==20 && func==32 && !b){
             o<<"s.fp["<<fd<<"]=std::bit_cast<uint32_t>(float(int32_t(s.fp["<<d<<"])));\n";return;
@@ -88,8 +88,6 @@ void emitRange(ostream& o, Read read, unsigned start, unsigned end, bool fallthr
         if(w==0x46006506){o<<"s.fp[20]=s.fp[12];\n";return;}
         if(w==0x4600ab06){o<<"s.fp[12]=s.fp[21];\n";return;}
         if(w==0x460c0036){o<<"s.cond=eeOrder(s.fp[0])<=eeOrder(s.fp[12]);\n";return;}
-        if(w==0x46006301){o<<"s.fp[12]=std::bit_cast<uint32_t>(s.real(12)-s.real(0));\n";return;}
-        if(w==0x46010002){o<<"s.fp[0]=std::bit_cast<uint32_t>(s.real(0)*s.real(1));\n";return;}
         if(w==0x48c26801 || w==0x48c27001){o<<"s.vi["<<d<<"]=s.lo[2];\n";return;}
         if((w&0xffe0ffff)==0x40803000){o<<"s.wired=s.lo["<<b<<"];\n";return;}
         if((w&0xffe0fffc)==0x4080c800){o<<"s.perf["<<(w&3)<<"]=s.lo["<<b<<"];\n";return;}
@@ -112,7 +110,10 @@ void emitRange(ostream& o, Read read, unsigned start, unsigned end, bool fallthr
              <<(w>>6)<<" pc=0x"<<hex<<branchPC+4<<dec<<"\");}\n";return;
         }
         if(!op && (w&63)==26){
-            o<<"{int64_t a=int32_t("<<x<<"),b=int32_t("<<y<<");require(b!=0);s.special[0]=sx(a%b);s.special[1]=sx(a/b);}\n";return;
+            // EE DIV has defined HI/LO results even with a zero divisor.
+            // Widen first so INT32_MIN / -1 is safe on the host.
+            o<<"{int64_t a=int32_t("<<x<<"),b=int32_t("<<y<<");"
+              "s.special[0]=sx(b?a%b:a);s.special[1]=sx(b?a/b:(a<0?1:-1));}\n";return;
         }
         if(op==28 && (w&2047)==24 && d){
             o<<"{uint64_t prod=int64_t(int32_t("<<x<<"))*int32_t("<<y<<");s.special[2]=sx(prod>>32);s.special[3]=sx(prod);"<<z<<"=s.special[3];}\n";return;

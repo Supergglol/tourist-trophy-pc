@@ -1,5 +1,858 @@
 # Relevo vigente · carrera PAL
 
+## 72b · estado de la rama
+
+Desde una copia del índice sin disco se ejecutaron los comandos de [BUILD.md](BUILD.md). Pasaron pal_wide_output y spu_retrigger, y se generó el shader DXIL. Sigue pendiente recompilar el juego completo desde cero y medir la ventana 72b. Conservar las partidas fuera de Git. [Resultados y tareas pendientes](docs/72b.md).
+
+## 72b / objetivo 16:9 1920x1080 60 FPS
+
+Usar [Wide72b](build/ee72/Wide72b/Jugar.exe). No sobrescribir tarjetas. Antes de compilar comprobar Get-Process coretest,clang*,ninja,ctest,lld* -ErrorAction Ignore. Bajo vcvars64 en build, python3.12 ee72/make.py release y compat por separado. ee72/wide.py solo recompila play_pal y probe sobre los objetos 72. Desde raiz ./build/ee72/wide.ps1 solo para destino nuevo. ./build/ee72/reportb/test.ps1 OK. En build con vcvars64, cl /std:c++20 /EHsc /O2 /Foee72/wide.obj /Feee72/wide.exe ../tests/pal_wide.cpp y ee72/wide.exe track-fps/97ced1339f05b3ad/1/PAL-Logs/desktop-2679.bmp. draw.cpp es una copia de drawPal para ensayo GDI, regenerar si cambia. Pruebas OK.
+
+./tools/Test-PalCampaignFast.ps1 -Full OK tras recompilar coretest con ee72/core.py incremental para tests, reutilizando objetos EE existentes. python3.12 build/ee72/compare.py compara Ultra72 previa al cambio de presentacion, con python3.12 tools/Test-PalTrackFps.py --source build/ee72/Ultra72 --reference build/track-fps/37de13a1d67349bf 1 0. Fuji 21,51 y Tsukuba 25,03. No medir el filtro con --route-test y TT_DESKTOP_FRAMES porque omite la ventana. Siguiente paso medir pal-present.log y pal-timing.log interactivos, confirmar modo panoramico del juego y proyeccion, perfilar GS y EE antes de plantear cadencia 60 sin acelerar PAL. En campania sigue pendiente el trabajador 15 y confirmar premio tras victoria y recarga por ruta normal.
+
+## 71 · relevo de rendimiento
+
+Usar [Jugar.exe](build/ee71/Ultra71/Jugar.exe) en Ultra rendimiento, F9 para ver presentaciones. Registros en PAL-Logs. La tarjeta de la 71 es copia de la 70B. No sobrescribirla al recompilar.
+
+Antes de compilar comprobar que no haya coretest, clang, ninja ni ctest. En build bajo vcvars64 ejecutar `python3.12 ee71/make.py release` y `python3.12 ee71/make.py compat`. El script incremental reutiliza objetos locales de gfx46, gfx67, ee68 y el despachador de ee70/ram2. El script de empaquetado ee71/package.ps1 solo sirve para crear una carpeta nueva. Desde raíz `python3.12 tools/Test-PalTrackFps.py --source build/ee71/Ultra71 --reference build/track-fps/37de13a1d67349bf 1 0` y el mismo comando con `--sync-gs 0 1` en lugar de los dos índices finales. Para repetir sin caché usar otro número de --trial. Comprobar el mensaje PAL GS FIFO active solo en paralelo. `python3.12 build/ee71/compare.py` analiza ambas pasadas originales. Para las repeticiones aisladas activar TT_NATIVE_FAST=1 y TT_FIFO_REPLAY=1 y ejecutar frame_replay.exe de ee71/release o ee71/compat con build/ee70/fuji2645.bin, build/contra-baseline.bin y build/motegi3300.bin, un BMP de salida y 8 repeticiones. No usar fuji-gas.bin.
+
+Control sin cola → con cola. Tsukuba 19,72 → 25,95 FPS, Fuji 18,26 → 21,23 FPS en conducción por guion. Imágenes y pasos coincidentes. Pendiente llegar a 33,33 ms en todos los campos. Medir esperas del productor al llenar la cola y en las barreras de lectura antes de cambiar el tamaño de lote. Repetir en otros desplazamientos del selector y contrastar con ultima-partida.txt de juego manual. No atribuir el tiempo de VIF del productor al coste completo del GS.
+
+## 70 · control de 30 FPS por circuito
+
+Desde raíz, `python3.12 tools/Test-PalTrackFps.py --require-30 1 0` revisa Fuji y Tsukuba. Devuelve 2 si existen intervalos por debajo del objetivo. Para probar otros desplazamientos usar índices del selector, sin índices se recorre hasta volver al primer identificador de circuito o alcanzar el límite de seguridad. Las variantes con igual recurso deben confirmarse aparte. El guion guarda resultados por hash del ejecutable y reutiliza pruebas terminadas. No ejecutar dos barridos del mismo hash simultáneamente. Registro vigente con TT_TEST_STEER=16000, TT_TEST_STEER_AT=2496 y acelerador. La prueba anterior sin valor de eje no verificaba giro.
+
+`python3.12 tools/Test-PalTrackFps.py --source build/ee70/ram2/release --reference build/track-fps/37de13a1d67349bf --require-30 1 0` compara las imágenes y el contador de pasos con la 70. Para recompilar el prototipo local, comprobar antes que no estén activos coretest, clang, ninja ni ctest. En build con vcvars64 ejecutar `python3.12 ee70/ram2/generate.py` y `python3.12 ee70/ram2/make.py release`. El despachador usa las trazas locales del campo 2250 y pal-pc.log. La captura build/ee70/fuji2645.bin es del control SIN giro y sirve para las comparativas gráficas aisladas de vu/bench.py y join/bench.py.
+
+Resultado de 8505 bloques, Fuji 17,42 y Tsukuba 20,20 FPS. Pendiente reducir tiempo del GS principal y ejecución EE. Siguiente paso, aislar en un mismo proceso el coste del campo EE frente a VIF con entradas repetibles, medir sin compilación concurrente y repetir los recorridos antes de promover candidatos. La 70 sigue disponible en Ultra70. No publicar extracciones ni código generado.
+
+Prueba independiente en build/ee70/Prueba70B/Jugar.exe. Lanzador y ejecutable AVX2 comprobados con --check. El lanzador y los registros identifican la familia 70. El ejecutable compatible es el anterior SSE4.1 de la 70. Tarjeta duplicada sin sincronización.
+
+## 70 · entrega para prueba manual
+
+Abrir [Jugar.exe](build/ee70/Ultra70/Jugar.exe) en Ultra rendimiento, 640 × 512. Copia de la tarjeta de la 69. F9 muestra FPS de presentación. Si falla, revisar PAL-Logs/ultimo-fallo.log y prueba-visual.log o partida-anterior.log si volvió a arrancar. Para cuelgues mirar hora y último flip en pal-timing.log y pal-present.log. La carpeta fast/fault y otras copias de laboratorio contienen fallos provocados, no confundir con Ultra70.
+
+Tras descartar coretest, ninja y clang activos, desde build en MSVC x64 usar `python3.12 ee70/make30.py release` y `python3.12 ee70/make30.py compat` con los objetos locales de gfx46, gfx67 y ee68. Desde la raíz `./build/ee70/fast/package.ps1` actualiza solo los binarios y el lanzador en Ultra70. `./build/ee70/check30.ps1` repite en una copia el error por límite 100 y Tsukuba ES por guion hasta 2775. `python3.12 build/ee70/metrics.py fast/bench` y `python3.12 build/ee70/fast/compare.py fast/bench` verifican la medición de entrega. Resultado 30,06 FPS medios en 2517–2750, p95 37,67 ms, 618567808 pasos y 10/10 imágenes exactas frente a ee70/final. Sin ventana ni mando. No confundir con 30 estables. Medir más circuitos y picos en 2250, separar procesamiento VIF y tiempo de los bloques EE antes de tocar el ritmo PAL.
+
+`./dev.ps1 core-only` y `./tools/Test-PalCampaignFast.ps1 -Full` pasaron con cuatro sesiones en 7240 ms, 18 432 casos de licencias y perfiles idénticos. En campaña, 0x111614 → 0x11165c y 0x2fa450 para desafíos, 0x2fdee0 para garaje, 0x2639e0 y 0x263cc8 para las series. La prueba de 0x263a40 se detiene antes de 0x2f3058 por necesitar el trabajador 15 en 0x4fde94. Para 0x304410 → 0x3044c0 → 0x304410 construir destino nuevo con 0x304128. Siguiente paso pendiente de campaña, validar premio y clasificación al ganar por la vía normal y recargar la tarjeta. Sin pruebas de completabilidad total.
+
+### 70 · último pase de Fuji y diagnóstico de escritorio
+
+Desde raíz, `./build/ee70/route.ps1 -Label fuji2` y `python3.12 build/ee70/fuji.py fuji2` repiten la ruta de fuji. Resultado anterior 16,01 FPS en 188 intervalos y 642691250 pasos al flip 2750. No usar fuji-gas.bin como referencia exacta sin recapturar. Los prototipos de build/ee70/bands, spin y edges no se integraron. Próximo paso, registrar el mismo tramo actual con TT_RECORD_FRAME y TT_FRAME_PATH, verificarlo contra la propia 70 y separar tiempos de VIF, CPU y presentación con el equipo libre. Contrastar con ultima-partida.txt del jugador.
+
+Sin coretest activo, `./build/ee70/report/test.ps1` compila en una copia y prueba PalReport.cs con fallo controlado real y muestras sintéticas. Resultado OK, informe de incidencia conservado. Jugar.exe --check en Ultra70 devolvió 0. Al salir del juego iniciado desde el lanzador, el proceso del lanzador escribe PAL-Logs/ultima-partida.txt y, ante código no nulo o nueva excepción, ultima-incidencia.txt. Un cierre forzado de ambos procesos puede impedir el resumen. No abrir una sesión de prueba sobre la tarjeta del jugador.
+
+## 69 · prioridad de comprensión y progreso, sin optimizar
+
+**Para comprobar cambios en segundos** usar `./tools/Test-PalExamFast.ps1` con coretest vigente. Pasa 18432 combinaciones binarias en cada uno de dos estados en 2,73 s. `./tools/Test-PalExamFast.ps1 -Full` pasó en 8,10 s con ambos despachos, 1280 vectores de predicados y revisión de evidencias guardadas. Si cambia el núcleo, antes de compilar comprobar que no haya coretest ni ninja activos y ejecutar `./dev.ps1 core-only`. La prueba rápida no abre la ISO ni modifica la tarjeta. Para cambios de interfaz o integración repetir `./tools/Test-PalDebugExam.ps1 -Control` y `./tools/Test-PalDebugExam.ps1`. Control verificado sin acceso con cuatro medallas, acceso debug con las cinco ausentes sustituidas solo durante la consulta. Los comandos de revisión con -ReviewRun comprueban resultados históricos sin jugar.
+
+El siguiente paso es extender el método de estados en memoria a la concesión del premio y la actualización de la clasificación, manteniendo una prueba separada de guardado y recarga por la ruta normal. Los informes de 18432 casos se limitan a cinco condiciones de licencia. No prueban la obtención de medallas en pista ni las carreras.
+
+Desde la raíz en pwsh 7 comprobar que no haya coretest ni ninja activos antes de compilar. [Lanzador 69](build/ee69/Ultra69/Jugar.exe) independiente, con copia del perfil de 68. Para volver a enlazar desde build con vcvars64, ejecutar `python3.12 ee69/make.py release` y `python3.12 ee69/make.py compat`. El script de empaquetado local presupone destino nuevo. Mantener intactos los perfiles personales.
+
+1. `./tools/Test-PalDebugExam.ps1` usa el guardado histórico de N4 en otra carpeta, nueve consultas a 2fa620 y bronce transitorio solo en las cinco calificaciones ausentes. [Detalle](build/debug-exam-es-f2b3391a-ee16-4301-a276-75a93eb9668b-2540.bmp.png) y [pista](build/debug-exam-es-f2b3391a-ee16-4301-a276-75a93eb9668b-2900.bmp.png) de N10 confirmados. La tarjeta y su respaldo coinciden al final. No usar estos ensayos para acreditar medallas. El atajo está excluido de TT_DESKTOP.
+2. `./tools/Invoke-PalMedalBatch.ps1 -ResumeVerified -Plan build/lesson6-69.csv -Execute` ya ejecutado. Fallo inicial de lectura de tarjeta antigua corregido. N6 terminó en retirada. `./tools/Test-PalSaveChain.ps1 -Lesson 6 -PreviousCard build/menu-es-e9f1f2c5-d2cb-4bfd-adc6-73ac7def7e56-card/PAL-slot1.ttmc -SaveRun menu-es-2463eda7-e6c4-48e3-adc9-000f38bdfab4 -ReloadRun desktop-reload-53f53b8c-89b0-44f9-93d3-c86e4a554c32` pasó en dos sesiones. Ver build/ee69/chain.json.
+3. `python3.12 -B tools/TestPalNestedCalls.py` compara antes de invocar el destino. 84 casos en 65 entradas nuevas. Restan 1108 sin vector conforme en la unión de estos informes. No sumar esto a las coberturas de VU, IOP, SIF o renderizado. `./tools/Test-PalMatrix.ps1 -Current` pasó incluida la prueba de enlaces temporales de tarjeta con permisos del host.
+
+Siguiente paso. Identificar con el original las comprobaciones de clase y premios tras N10. Aislar cada prueba de depuración y repetirla sin el atajo. Para la vía real quedan N5 a N10, clases posteriores, premios y carreras completas. Ninguna sesión nueva usó mando físico. No hay un desbloqueo universal ni evidencia de que se pueda completar al 100 %.
+
+## Ocho JALR · comprobación de la 68
+
+REA identificó el ejecutable x64 03e250d1. En la copia de Ultra68, --route-test ES con TT_TRACE_TRANSFERS=1, TT_SCENE_HD=0, acelerador por guion y giro desde 2496, Tsukuba alcanzó 2750 con 618567808 pasos. Sin mando físico ni vuelta completa. [Traza](build/jalr69/run/PAL-Logs/desktop-boot.log) con 31098 pares y sin Local step ni untranslated PC. Ninguna de las ocho fuentes en la traza ni en 354763 filas de 22 archivos .edges.tsv. Los dos argumentos de 2cbf60 y los dos handles de 32cac4 eran nulos, ocho pares de 337b10 distintos entre sí en la comparación.
+
+[Prueba](tests/pal_jalr8.cpp) con los objetos de 68, ejecutar desde la raíz `./build/jalr69/run-tests.ps1` o tras configurar CMake `cmake --build build --target check_pal_jalr8`. [Resultado](build/jalr69/check.log). Se verificó el enlace incremental local. No se recompiló el juego. El test rechaza TT_TRACE_TRANSFERS para no contaminar los registros. CheckPalGuardSources, CheckPalCallbackWrites, CheckPalListAlias y CheckPalAllocationEdges pasan.
+
+32cac4, 337b10 y 33c390 toman la tabla del objeto +5c, ajuste con signo en +8 y método en +c. Cinco handles publicados en skin-ram por sitio, con retornos de 541e70, 540440 y 53f5a0 y pila restaurada. Ensayos aislados, no contextos naturales de constructor. En 337b10 se inicia el caso positivo tras comparar iteradores. La comparación previa evita la llamada en 64 pruebas alineadas. 50d368 recibe el destino de [s3], distinto del selector de [s0+12]. El constructor 511aa4 instaló 511a18. Retorno correcto con selector de prueba −1, los 28 intervalos originales tienen selector nulo. 2cbf60, 489138, 5117d8 y 53ef68 pasan 4096 comprobaciones de operandos sin ejecutar destinos artificiales. No hay evidencia de un callback instalado en sus rutas examinadas.
+
+No se descuentan sitios del inventario de destinos observados por ensayos condicionales. Falta observar llamadas naturales o demostrar que las guardias no se habilitan para todos los estados legales. Si se retoma, rastrear escrituras a los siete campos +54+12n, 5a81b8 y 57c60c, y reentrada de 337328. Mantener sin cambios los destinos dinámicos.
+
+## Build 68 · entradas interiores EE
+
+[Abrir Ultra68](build/ee68/Ultra68/Jugar.exe). REA confirmó CORE ccc1b57d. FUNCTIONS.db contiene 24529 funciones del texto principal con entrada ya generada. AuditPalWords.py deja 86 ordinales de importación sin marcar. No implica cobertura funcional completa.
+
+Añadidas 222018, 4658d8, 47b6d0, 4ce768 y 4ce7a8 a src/recompiler/core_race.txt. Desde build ejecutar `./extend.exe core-local.bin core.inc ../src/recompiler/core_race.txt ee68/core_race.inc core_paths.inc core_extra.inc core_live.inc core_menu.inc`. Se conservan las 17637 entradas y se añaden cinco sin huecos. Usar ee68/make.py release y compat con vcvars64 y salidas nuevas. Enlace incremental con objetos de la 67. Desde la raíz ejecutar `./build/ee68/check.ps1` para comparar los cuerpos generados extraídos con la entrada ocho bytes antes, tras dos NOP. 20480 coincidencias. --route-test español TT_TEST_FLIPS=450 dio 56541500 pasos como en 67. Sin conducción ni mando físico.
+
+Pendiente verificar destinos dinámicos de build/pal-indirect-remaining.tsv. Próximo paso, registrar receptor y destino en 32cac4, 337b10 y 33c390 en las rutas de interfaz. No asignar destinos por conjetura. Mantener separados los ordinales y las nueve reubicaciones fuera del texto.
+
+## Build 67 · iluminación en GPU y profundidad parcial
+
+[Abrir Ultra67](build/gfx67/Ultra67/Jugar.exe) · [Tsukuba](build/gfx67/check_routes.csv) · [Fuji](build/gfx67/final_comparison.csv) · [Render alternado](build/gfx67/repeat.csv) · [Posiciones](build/gfx67/lanes.txt).
+
+Experimental. Mantener la 66 como referencia de carrera. Se perfilaron los primeros consumidores CPU en build/gfx67/tri.cpp. El sprite 0x15e de luz forzaba sincronización. Pasar luz y sombreado a DX12 solo desplazó la espera a una copia 0x11e. Se aislaron superficies externas, incluido PSMCT16 de textura, y se mantuvo el color en GPU cuando la geometría externa solo necesitaba probar Z. CPU procesa luz por parejas. Procedimientos en BUILD.md y ARCHITECTURE.md.
+
+Desde la raíz, python3.12 con scripts de build/gfx67. verify.py release verified y drive_check.py compat portable (usar carpetas nuevas) coinciden con la 66 en 134 y 8 imágenes. private.py release y private.py compat TT_POOL=1 TT_GPU_LANES=2 coinciden con CPU en 66 y 16 muestras. Con TT_VERIFY_ROADS=1 y cuatro vías, 176 lotes correctos. CTest 4/4 por variante. --check correcto.
+
+`python3.12 build/gfx67/repeat.py release` alterna 66 y 67 en cuatro escenas. Páginas por vía 408 → 321 y 343 → 270 en 2517 y 2600. En 2517 hay dos consumos Z separados por nuevas escrituras, las lecturas suben de dos a tres y la espera media de 11,43 a 13,93 ms. En 2600 las lecturas bajan de tres a dos. En 2700 y 2750 siguen en una. Render aislado mejora 2,5 %, 2,9 % y 4,3 % en 2517, 2600 y 2750, retrocede 1 % en 2700. La comparación de ab.py con cuatro, seis y ocho posiciones y TT_EARLY_ROADS=1000 no arroja ganador uniforme.
+
+`./build/gfx67/routes.ps1` requiere carpetas nuevas. Para consultar resultados ejecutar check_routes.py y final_comparison.py de gfx67. Conducción con guion y sin vuelta completa ni mando físico. Coinciden los 12 BMP y los pasos en 2750. En 57 intervalos de Tsukuba 10,29 → 10,23 FPS y en 36 de Fuji 10,65 → 10,46 frente a registros de 66. En Fuji Auto cambia de seis a cuatro vías. Ningún intervalo llega a 20 ms. No se demuestra mejora global. El bloqueo sigue siendo la repetición de la rasterización en las vías CPU y la dependencia Z de los destinos auxiliares. Siguiente paso, tratar el destino 417 de paso 4 en GPU con sus pruebas de Z y medir el coste de lectura de la textura resultante frente a los dos consumos de profundidad.
+
+## Build 66 · interpolación DX12 y listas de teselas
+
+[Abrir Ultra66](build/gfx66/Ultra66/Jugar.exe) · [Tsukuba](build/gfx66/check_routes.csv) · [Fuji](build/gfx66/final_comparison.csv) · [Diagnóstico](build/gfx66/profile.csv) · [Render](build/gfx66/transfers.csv) · [Menús](build/gfx66/menus.csv).
+
+Ultra conserva nueve posiciones y el selector quince. Se precalcula un inverso por triángulo DX12 y se corrigen los pesos con FMA en doble precisión. Filas conservadoras para triángulos grandes, cobertura final exacta por posición. Envíos al resolver dependencias, sin adelantar cada lote grande. Auto compara CPU y GPU4/6/8. Ver BUILD.md y ARCHITECTURE.md.
+
+CTest 4/4 por variante. Lanzador y ejecutables pasan --check. Verificación contra 65 de 134/134 imágenes por variante, incluidas 48 consecutivas y 15 de menús por modo. Coinciden memoria y color en 66 muestras privadas AVX2 y 16 compatibles con un trabajador. 176 lotes adicionales con TT_VERIFY_ROADS sin diferencias. tiles.py comprueba cobertura de 450000 filas.
+
+Desde la raíz, `./build/gfx66/routes.ps1` requiere carpetas de ruta nuevas. Para revisar registros usar python3.12 con check_routes.py y final_comparison.py de build/gfx66. Prueba de conducción con acelerador y giro por guion, sin mando físico ni vuelta completa. Resumen frente a los registros de 65, sin atribuir toda la diferencia a la optimización por la variación entre sesiones. Tsukuba 57 intervalos 9,85 → 10,29 FPS y Fuji 36 intervalos 9,42 → 10,65. Auto elige 4 y 6 posiciones GPU respectivamente. Coinciden los 12 BMP y los pasos a 2750. Ningún intervalo de conducción cumple los 20 ms.
+
+Mediciones aisladas con python3.12 en build/gfx66 mediante bench.py release, menus.py y ab.py release,TT_ROAD_TIMES=1 seguido de profile.py desde la raíz. El diagnóstico suma tiempos de las cuatro vías por cuadro, incluida la primera iteración. Las esperas se solapan. En 24 repeticiones de cuatro escenas los despachos de una posición pasan de 662/678 a 384/505 en sesiones distintas. En 2517 el sombreado DX12 pasa de 19,56 ms en proto (ya sin envíos adelantados, shader anterior) a 11,21 ms en release. En bench alternado el render mejora un 7,1 %, 2,6 % y 6,8 % en 2517, 2700 y 2750 y empeora 0,5 % en 2600. Menús entre −2,8 % y +2,5 % de tiempo. No cae el número de lecturas. El recorte conservador en 2700 pasa de 113,25 a 114 páginas por vía. Siguiente paso, identificar el primer consumidor CPU de cada página de color y Z, limitar las descargas a las que necesita y medir los pases de sprites y el GS principal. Falta optimizar el selector y medir una vuelta completa.
+
+## Build 65 · sombreado y teselas
+
+[Abrir Ultra65](build/gfx65/Ultra65/Jugar.exe) · [Tsukuba](build/gfx65/check_routes.csv) · [Comparativa](build/gfx65/final_comparison.csv) · [Fuji consecutivo](build/gfx65/pair.csv) · [Render](build/gfx65/transfers.csv) · [Menús](build/gfx65/menus.csv).
+
+Ultra DX12 mantiene las nueve posiciones. Se recortan filas de teselas y se agrupan referencias en orden. Se omite trabajo de color innecesario al evaluar alfa y se vectoriza la modulación constante AVX2. Ver ARCHITECTURE.md y BUILD.md. CTest 4/4 por variante. Contra la 64 coinciden 134/134 imágenes por variante, con menús y secuencias HD y Ultra. Coinciden 50000 filas sintéticas y 368 lotes de carretera.
+
+Desde la raíz, `./build/gfx65/routes.ps1` reproduce las rutas con --route-test en carpetas nuevas (reservar antes los resultados existentes). Para revisar los registros ejecutar con python3.12 los scripts check_routes.py, final_comparison.py y pair.py de build/gfx65. Acelerador y giro por guion, sin mando físico ni vuelta completa. Coinciden las 12 capturas y los pasos en 2750. Tsukuba en 57 intervalos de conducción da 9,85 → 9,85 FPS. En los primeros 27 da 9,86 → 9,61. Fuji en 36 da 10,36 → 9,42 frente al registro anterior. En la repetición consecutiva da 8,46 → 8,12 FPS. Variación entre sesiones y regresión en Fuji.
+
+Medición aislada con `python3.12 build/gfx65/bench.py release`, stages.py y menus.py. En menús 1760–2060 el tiempo de reproducción baja un 2,8–14,7 %, con retrocesos de hasta 0,48 ms en los ligeros. En carrera el render cambia entre −7,6 % y +21,5 % de tiempo según escena. Las lecturas por vía no bajan. Las nueve muestras aún cuestan 47–60 ms y el procesamiento de paquetes 15–21 ms frente a 20 ms para el cuadro completo. No sustituir la 64 como referencia. Conviene medir por lote la preparación CPU y el tiempo DX12 con marcas GPU, aislar 2700 y separar sombreado independiente de la posición de las operaciones que dependen de cobertura, textura, profundidad y mezcla.
+
+[Auditoría aportada](build/gfx65/audit_fps.csv) · [HD frente a Ultra](build/gfx65/hd_compare.csv). La auditoría mide repeticiones aisladas en otra sesión. Para conducción se ejecutó `./build/gfx65/hd_routes.ps1` en copias con Mode=HD y TT_SCENE_HD=0. Revisar con `python3.12 build/gfx65/hd_compare.py`. Tsukuba HD 21,21 FPS (47,14 ms) y Fuji HD 19,68 (50,81 ms), mismos pasos. Ninguno de los 93 intervalos en cada modo cumple 20 ms. Prioridad para 66, medir tiempos por lote y distribución de posiciones antes de compartir listas conservadoras con prueba exacta por posición. Los 644/669 envíos de una posición del diagnóstico aportado miden frecuencia, no coste.
+
+## Build 64 · geometría compartida
+
+[Abrir Ultra64](build/gfx64/Ultra64/Jugar.exe) · [Tsukuba](build/gfx64/check_routes.csv) · [Comparativa](build/gfx64/final_comparison.csv) · [Tiempos de render](build/gfx64/transfers.csv) · [Menús](build/gfx64/menus.csv). Se mantienen Ultra, Geometry=Auto, Renderer=12, GpuGrid=GPU, UltraSelector=1 y las nueve posiciones. El plan común calcula una sola vez orientación, área, límites y coeficientes de aristas. En 2517 incluye 19785 triángulos. La cobertura, la preparación de teselas DX12 y el sombreado siguen dependiendo de la posición. Ver ARCHITECTURE.md y BUILD.md.
+
+Desde la raíz, `python3.12 build/gfx64/raw.py` compara con el recorrido sin plan en cuatro escenas de carrera y tres de menú. Siete coincidencias en las imágenes base, 1080p y los datos sin procesar. CTest 4/4 por variante y --check de ambos ejecutables y el lanzador. Los 134 casos de verified y los 134 de portable igualaron la 63 en HD y Ultra, incluidas las secuencias consecutivas y los menús. TT_VERIFY_ROADS confirmó 368 lotes y TT_VERIFY_PRIVATE confirmó las 66 muestras DX12 AVX2, 17 SSE4.1 con un trabajador y 4 DX11.
+
+`python3.12 build/gfx64/check_routes.py` compara Tsukuba en ventanas de 20 fotogramas. Las tres ventanas de carrera bajan de 10,27 a 9,85 FPS. En la 64 automática la calibración eligió CPU por 0,03 ms frente a seis posiciones GPU. `python3.12 build/gfx64/final_comparison.py` compara nueve intervalos por ventana. Tsukuba pasa de 10,21 a 9,86 y Fuji de 10,59 a 10,36, con cuatro posiciones aceleradas en Fuji. No hubo intervalos de 20 ms o menos en los 168 medidos incluyendo las demás ventanas. Doce imágenes idénticas y pasos a flip 2750 iguales, 618567808 y 642691250. Pruebas con acelerador y dirección por guion, sin mando físico ni vuelta completa. Las comparaciones de ruta usan los registros previos de la 63.
+
+`python3.12 build/gfx64/bench.py release` alternó ambas versiones en la misma sesión. Con cuatro posiciones aceleradas, la suma de las medianas de render fue 299,02 ms en la 63 y 297,83 ms en la 64 (−0,4 %). En 2750 aumentó un 1,1 %. `python3.12 build/gfx64/menus.py` midió 102,62 frente a 105,49 ms en confirmación y 99,52 frente a 98,15 en parrilla. Son tiempos de repetición y no equivalen a FPS de juego.
+
+Repetición con ejecutables consecutivos y Geometry=Auto en [pair.csv](build/gfx64/pair.csv), comando `python3.12 build/gfx64/pair.py`. En las ventanas de carrera de Tsukuba la 63 dio 8,59 FPS y la 64 dio 10,07. Ambas usaron cuatro posiciones GPU. La ventana 2250 retrocedió de 7,96 a 6,96 FPS con un máximo de 240,10 ms. La 63 varía mucho entre sesiones. No atribuir el cambio completo a la geometría. `python3.12 build/gfx64/mixed.py` verifica la prueba de seis posiciones forzadas, 9,94 FPS con las mismas imágenes y pasos. Se conserva Auto.
+
+Bloqueo de 50 FPS. `python3.12 build/gfx64/stages.py` midió 45,96–55,95 ms solo para las muestras mixtas y otros 3,86–4,20 ms de composición. Para la 65 medir la preparación de listas de teselas frente a la interpolación y el sombreado por píxel. Probar listas de teselas conservadoras por triángulo con desplazamientos acotados, sin reutilizar profundidad ni color de otra posición. Verificar con raw.py, TT_VERIFY_ROADS y TT_VERIFY_PRIVATE.
+
+## Build 63 · doble búfer DX12 y capas de pantalla
+
+[Abrir Ultra63](build/gfx63/Ultra63/Jugar.exe) · [Tsukuba en la misma sesión](build/gfx63/check_routes.csv) · [Ventanas originales](build/gfx63/final_comparison.csv) · [Transferencias](build/gfx63/transfers.csv) · [Etapas](build/gfx63/stages.csv) · [Menús](build/gfx63/menus.csv). El paquete vigente se compiló con release3 y compat3. Los primeros ejecutables de la 63 mostraban diferencias en la introducción y Arcade (1176 y 1280). La segunda revisión corrigió las imágenes, pero las repeticiones de conducción y confirmación empeoraron un 15 %. Se retiró la extensión del dibujo de capas y HUD. La versión final comparte la interpretación de GIF entre las quince posiciones del selector y utiliza un perfil nuevo de 19 escenas. Utilizar solo los resultados de release3 y compat3 para la validación final.
+
+Ver ARCHITECTURE.md y BUILD.md. La primera lista de comandos inicia la geometría mientras la CPU prepara la segunda. El shader comprueba los límites de los índices de textura antes de decidir si necesita la división corregida. AVX2 agrupa las coordenadas de capas y evita cálculos RGB cuando solo se escribe alfa. Se mantienen los nueve puntos de Ultra, UltraSelector=1, GpuGrid=GPU y Geometry=Auto. El ajuste automático prueba geometría CPU y dos repartos de cuatro o seis muestras en GPU.
+
+Las dos variantes pasaron CTest 4/4, --check y 134 comparaciones por variante contra la 62 en verified3 y portable3. El lanzador pasó --check. TT_VERIFY_ROADS validó 368 lotes frente a CPU. TT_VERIFY_PRIVATE confirmó VRAM, RGB e imagen previa a composición en 66 muestras DX12 AVX2, otras 17 SSE4.1 con un trabajador y 4 DX11.
+
+Desde la raíz, `python3.12 build/gfx63/check_routes.py` compara Tsukuba en ventanas de 20 fotogramas de las dos builds en esta sesión. Las tres ventanas de carrera pasan de 9,66 a 10,27 FPS. `python3.12 build/gfx63/final_comparison.py` compara los nueve intervalos originales por ventana con los registros anteriores de la 62. Tsukuba pasa de 9,87 a 10,21 FPS y Fuji de 10,10 a 10,59. Las 12 capturas y los pasos a flip 2750 coinciden, 618567808 y 642691250. Ambas rutas seleccionaron cuatro posiciones GPU. Son mediciones de trabajo con acelerador y dirección por guion, sin mando físico ni vuelta completa. No extrapolar a otros circuitos. Ninguno de los 168 intervalos de la versión final cumplió 20 ms, incluidas las demás ventanas.
+
+En `python3.12 build/gfx63/bench.py release3`, alternando las dos versiones con cuatro posiciones aceleradas, la suma de medias de espera por posición en 2517, 2600, 2700 y 2750 bajó de 50,10 a 26,92 ms. Las lecturas y páginas no aumentaron. La suma de medianas del tiempo de render bajó de 316,23 a 307,86 ms (−2,6 %). El fotograma 2700 empeoró un 4,3 %. No sumar las esperas de posiciones simultáneas.
+
+En `python3.12 build/gfx63/menus.py`, con seis medidas calientes por versión y escena, el tiempo de repetición de conducción bajó de 105,45 a 100,86 ms y confirmación de 107,60 a 101,97 ms. La parrilla pasó de 101,53 a 101,16 ms. Arcade aumentó de 9,71 a 10,44 ms, circuitos de 21,29 a 21,32 ms y color de 79,43 a 79,80 ms. Son repeticiones de imágenes con posprocesado, no FPS interactivos.
+
+Bloqueo de 50 FPS. `python3.12 build/gfx63/stages.py` midió 44,74–57,08 ms de muestras mixtas y otros 3,80–4,61 ms de composición GPU. Se conserva la rasterización CPU del GS principal y parte de las muestras privadas. Próximo paso para la 64 — instrumentar por separado las franjas PAL, el coste de preparar teselas y el sombreado repetido por posición. Probar compartir listas conservadoras de cobertura entre las muestras, con validación estricta de bordes y profundidad. Vigilar el retroceso en 2700. Perfilar de nuevo la transición 1860 del selector antes de tocar las capas.
+
+## Build 62 · datos residentes en DX12
+
+[Abrir Ultra62](build/gfx62/Ultra62/Jugar.exe) · [Circuitos](build/gfx62/comparison.csv) · [Lecturas](build/gfx62/transfers.csv) · [Etapas](build/gfx62/stages.csv). Se mantienen Ultra, Geometry=Auto, Renderer=12, GpuGrid=GPU, UltraSelector=1, la cuadrícula 3×3 y la simulación original. El paquete independiente contiene AVX2 y SSE4.1. La cola conserva color, Z y las versiones de las texturas entre lotes. Se ejecutan en GPU borrados enmascarados de páginas modificadas, la conversión completa alfa a Z y escrituras de alfa compatibles. Ver ARCHITECTURE.md y BUILD.md.
+
+Desde la raíz, `python3.12 build/gfx62/compare.py` comprueba las doce imágenes exactas y los pasos a flip 2750, 618567808 en Tsukuba y 642691250 en Fuji. Con el mismo guion de acelerador y dirección que en la 61, las ventanas de carrera seleccionadas pasan de 9,38 a 9,87 FPS en Tsukuba y de 9,60 a 10,10 FPS en Fuji. Son tiempos de trabajo en ráfagas, sin mando físico ni vuelta completa. Tsukuba eligió geometría mixta y Fuji CPU, con composición GPU en ambos. Las diferencias entre sesiones no aíslan el efecto del cambio. Hay retrocesos puntuales en 2600, 2700, 2750 y 2562. Ninguno de los 108 intervalos medidos, incluidas las otras ventanas, cumplió los 20 ms.
+
+`python3.12 build/gfx62/bench.py release` alternó ambas versiones en cuatro escenas con cuatro muestras aceleradas. Por cada posición GPU, la suma de las lecturas medias de 2517, 2600, 2700 y 2750 bajó de 18 a 7 y las páginas de 1686,25 a 977,25 (−42 %). El tiempo de espera acumulado por posición pasó de 37,07 a 46,48 ms y la suma de medianas de render de 302,52 a 307,68 ms (+1,7 %). No sumar las esperas de trabajadores solapados. La reducción del tráfico no aceleró esas repeticiones en conjunto. La mayor regresión fue 2517, de 83,09 a 87,39 ms.
+
+Los dos ejecutables pasaron CTest 4/4 por variante. Ambos y el lanzador pasaron --check. Las 134 comparaciones por variante contra la 61 coincidieron en imagen base, datos sin procesar e imagen 1080p, con 48 capturas consecutivas y 15 de menús en cada modo. TT_VERIFY_ROADS validó 368 lotes. TT_VERIFY_PRIVATE comparó 66 muestras completas DX12 con CPU en AVX2 y otras 34 con un trabajador en SSE4.1, más 4 muestras DX11 en AVX2. Coincidieron VRAM, RGB e imagen previa a composición.
+
+Bloqueo de 50 FPS. `python3.12 build/gfx62/stages.py` midió 48,94–59,28 ms de muestras mixtas y otros 3,68–4,14 ms de composición GPU. Aún hay accesos CPU a la escena, franjas PAL y GS principal. En la 62 se retrasan los envíos hasta una dependencia o hasta agotar el espacio de subida, lo que puede reducir el solapamiento. Próximo paso para la 63 — enviar pronto el trabajo de geometría con doble búfer de comandos y subidas, conservar las páginas en GPU y esperar únicamente al llegar al primer consumidor CPU. Contrastar sobre todo 2517 con TT_VERIFY_PRIVATE y la comparación alterna antes de cambiar el modo automático.
+
+## Build 61 · Ultra DX12
+
+[Abrir build 61](build/gfx61/Ultra61/Jugar.exe) · [Circuitos](build/gfx61/comparison.csv) · [Etapas](build/gfx61/stages.csv) · [Reparto](build/gfx61/offload.csv). Paquete independiente AVX2 y SSE4.1. Renderer=12, Geometry=Auto, GpuGrid=GPU, UltraSelector=1. Se amplió la rasterización DX12 de texturas, transparencias, niebla y profundidad. Los lotes privados pueden continuar entre paquetes GIF. Ver ARCHITECTURE.md y BUILD.md.
+
+Desde la raíz, `python3.12 build/gfx61/compare.py` comprueba 12 capturas idénticas a la 60b y los pasos a flip 2750, 618567808 en Tsukuba y 642691250 en Fuji. Tsukuba pasa de 8,54 a 9,38 FPS y Fuji de 8,86 a 9,60 en las ventanas de carrera seleccionadas. Son tiempos de trabajo con acelerador y dirección por guion, sin mando físico ni vuelta completa. Se midieron 54 intervalos por circuito contando todas las ventanas. Ninguno cumplió 20 ms. En Fuji 2295 hay una regresión de 8,19 a 8,13. No se verificaron los demás circuitos.
+
+Ambas variantes pasaron CTest 4/4, --check y 134 comparaciones por variante contra 60b, incluidas 48 capturas consecutivas y 15 de menús en cada modo. El lanzador pasó --check. TT_VERIFY_ROADS validó 352 lotes privados en cuatro escenas. Pruebas adicionales de DX11 con cuatro trabajadores en 2517 y 2600 y de SSE4.1 con un trabajador en 2600 coinciden con la referencia de imagen.
+
+`python3.12 build/gfx61/offload.py` compara la CPU, cuatro muestras GPU, todas las muestras privadas compatibles y el intento de acelerar también el GS principal. Las 16 combinaciones coinciden. En 2517 la mediana de render sube de 80,89 ms en CPU con composición GPU a 124,19 ms con todas las muestras privadas en GPU. En la ruta real el ajuste automático eligió mixto en Tsukuba y CPU para geometría en Fuji. Se mantienen nueve posiciones. En `python3.12 build/gfx61/bench.py release` el tiempo de la repetición aislada bajó un 8,4 %, 6,8 % y 3,1 % en 2517, 2600 y 2700, y aumentó un 4,3 % en 2750.
+
+Bloqueo pendiente para 50 FPS. La 61 aún procesa en CPU el GS principal, las operaciones incompatibles y parte de las muestras. `python3.12 build/gfx61/stages.py` midió 45–63 ms solo para las muestras mixtas, con otros 3,66–4,09 ms de composición GPU. En 2517 se observaron seis lecturas de 797 páginas en total por muestra privada con GPU forzada. Próximo paso para la 62 — mantener color y profundidad residentes, clasificar qué consumidor provoca cada lectura y compartir la preparación de teselas entre las posiciones. Verificar cada cambio con TT_VERIFY_ROADS y los mismos pasos de simulación.
+
+## Build 60 · rasterización conjunta DX12
+
+[Ejecutable de inicio](build/gfx60/Ultra60b/Jugar.exe) · [Circuitos](build/gfx60/comparison_b.csv) · [Etapas](build/gfx60/stages_b.csv). La versión final local es Ultra60b, compilada con release3 y compat3. Mantiene Ultra y GPU. La 59 sigue separada. Ver ARCHITECTURE.md para el despacho de hasta nueve muestras por grupo. En 24 repeticiones de cuatro escenas se agruparon 504 lotes compatibles en 235 despachos. No toda la rasterización se ejecuta en GPU.
+
+Desde la raíz, `python3.12 build/gfx60/compare_b.py` verifica las doce imágenes y los pasos a flip 2750 (618567808 y 642691250). Con acelerador por guion y sin mando físico ni vuelta completa, Tsukuba pasa de 8,66 FPS en la 59 con GPU a 8,54. Fuji pasa de 9,00 en la 59 automática a 8,86. Ninguno de los 108 intervalos cumple 20 ms. La primera 60 dio 8,06 y 8,59. La revisión evita esperar a reunir los ocho pases cuando se reutiliza el centro. Aún hay regresión media frente a la 59.
+
+Ambas variantes pasaron --check y CTest 4/4. La primera 60 igualó 134 referencias por variante. Tras el ajuste de espera se repitieron 28 casos Ultra por variante con coincidencia completa y se verificaron 152 lotes frente a CPU. `python3.12 build/gfx60/stages_b.py` registra 56–78 ms de muestras y 3,78–4,15 ms de composición en las cuatro escenas. Próximo paso para la 61 — medir por separado la preparación de teselas, las primitivas que siguen en CPU y el tiempo de transferencia de páginas antes de ampliar el shader. Mantener el GS central y comparar con la 59 en la misma sesión.
+
+## Build 59 · geometría DX12 en las nueve posiciones
+
+[Jugar.exe](build/gfx59/Ultra59/Jugar.exe) · [Mediciones](build/gfx59/comparison.csv) · [Etapas](build/gfx59/stages.csv). Local y experimental. Se deja Ultra, DX12, Geometry=GPU y GpuGrid=GPU. En el campo 2517 se procesaron 31 934 triángulos compatibles en nueve pases privados. Cuando se reaprovecha el centro del GS son ocho. Hubo 152/152 lotes idénticos a CPU. Siguen en CPU las operaciones sin equivalencia y los lotes pequeños. Los ajustes del menú e intro se detallan en GRAPHICS.md.
+
+En Tsukuba con acelerador por guion, la 58 repetida alcanzó 8,84 FPS, la 59 automática 8,19 y la 59 con GPU forzada 8,66. Los peores intervalos de esas ráfagas fueron 133,36, 147,25 y 122,79 ms, respectivamente. Fuji automático dio 9,00 frente al histórico de 10,12. Los doce BMP y pasos de simulación coinciden en ambas rutas automáticas. Ninguno de sus 108 intervalos llega a 20 ms. Sin mando físico ni vuelta completa. No se alcanza la meta y hay regresión de rendimiento medio.
+
+Desde raíz, `python3.12 build/gfx59/paired.py` compara Tsukuba y `python3.12 build/gfx59/compare.py` contrasta ambas rutas automáticas. `python3.12 build/gfx59/bench.py release2` dio entre 1,3 y 6,3 % más tiempo que la 58 en cuatro escenas. Con `python3.12 build/gfx59/stages.py`, las muestras ocupan 53–71 ms y la composición 4,5–4,7 ms. Próximo paso para la 60 — perfilar primitivas aún en CPU, compartir el armado de teselas entre muestras y agruparlas en un despacho con dimensión Z, conservando el orden y las dependencias de VRAM. Comparar de nuevo con la 58 en la misma sesión.
+
+## Build 58 · DirectX 12 parcial y lanzador
+
+[Jugar.exe](build/gfx58/Ultra58/Jugar.exe) · [Mediciones](build/gfx58/comparison.csv) · [Etapas](build/gfx58/stages.csv). Local hasta v1.0. Ultra conserva las nueve posiciones. DX12 compone el fotograma y procesa lotes compatibles de geometría en un trabajador. Renderer=11 permite comparar.
+
+AVX2 y compatible pasan --check, 4/4 CTest y 134/134 comparaciones por variante con la 57 en HD y Ultra. Las rutas por guion con acelerador, sin mando físico ni vuelta completa, igualan los doce BMP y los pasos a flip 2750 (618567808 y 642691250). En las ráfagas elegidas Tsukuba pasa de 8,71 a 9,77 FPS y Fuji de 9,15 a 10,12. Ninguno de los 108 intervalos cumple 20 ms. Los resultados históricos de la 57 no aíslan el efecto de DX12.
+
+Comandos desde la raíz con Python 3.12 — `python3.12 build/gfx58/compare.py`, `python3.12 build/gfx58/stages.py`, `python3.12 build/gfx58/api.py release`. En la propia 58 con DX11 frente a DX12 los tiempos respectivos son 82,33/86,46, 80,18/79,19, 68,45/69,40 y 73,89/73,81 ms. DX12 no gana de forma uniforme. Generar muestras aún consume 48,38–58,42 ms frente a 3,84–4,21 ms de composición final en estas repeticiones.
+
+Próximo paso para la 59: agrupar las nueve coberturas de un mismo lote por tesela en GPU, manteniendo color y Z por muestra entre lotes hasta que el GS necesite leerlos. Validar primero el flip 2600 contra la CPU con TT_VERIFY_ROADS y comprobar las imágenes sin esa variable. Preservar el GS central y el reloj PAL.
+
+## Build 57 · preparación común de la geometría
+
+[Principal AVX2](build/gfx57/Ultra57/Tourist%20Trophy.exe) · [Compatible SSE4.1](build/gfx57/Ultra57/Tourist%20Trophy%20Compatible.exe) · [Resultados](PERFORMANCE.md) · [Diseño](ARCHITECTURE.md).
+
+En las escenas de carrera con resolución completa se decodifican una sola vez los paquetes GIF posteriores al prefijo común y se montan los triángulos antes de repartir las muestras. La cobertura, los colores y la profundidad siguen calculándose en cada posición. TT_RAW_GIF=1 permite comparar con el recorrido anterior. No cambia la cadencia PAL. Las dos variantes pasan --check, CTest 4/4 y 134/134 comparaciones cada una contra la 56 en HD y Ultra. La compatible se probó en el mismo PC con dos hilos de rasterización y sin GPU para las capturas.
+
+Con acelerador por guion y sin mando físico ni vuelta completa, las ráfagas de Tsukuba pasan de 8,92 a 8,71 FPS y Fuji de 8,87 a 9,15. Los doce BMP y pasos de simulación coinciden en ambas rutas. Ninguno de los 108 intervalos llega a 20 ms. No se demuestra una aceleración uniforme.
+
+Desde la raíz, `python3.12 build/gfx57/compare.py`, `python3.12 build/gfx57/paired.py release` y `python3.12 build/gfx57/stages.py`. En las dos escenas de recta las muestras privadas consumen 61–65 ms. El siguiente paso es agrupar por teselas la cobertura de las nueve posiciones de un triángulo, manteniendo el orden de mezcla, la profundidad y las dependencias de textura. Comparar primero 2517 y 2600 antes de ampliar a más escenas.
+
+## Build 56 · sincronización de memoria gráfica
+
+[Principal AVX2](build/gfx56/Ultra56/Tourist%20Trophy.exe) · [Compatible SSE4.1](build/gfx56/Ultra56/Tourist%20Trophy%20Compatible.exe) · [Mediciones](PERFORMANCE.md) · [Diseño](ARCHITECTURE.md).
+
+Se aplaza la lectura de páginas modificadas por la GPU hasta que la CPU las necesita o se completa la muestra. Se optimizaron también escrituras de color, interpolación y carga PSMT4. Se conserva el reloj PAL y la cuadrícula Ultra. En dos escenas de recta la espera en Map baja de 4,15 a 2,89 y de 2,95 a 2,29 ms. El coste dominante sigue en las muestras privadas, 61–65 ms de 88–92 ms gráficos. Los tiempos se solapan.
+
+Ambas variantes pasan --check, CTest 4/4 y 134/134 comparaciones con la 55 cada una. En la principal, las ráfagas con acelerador por guion dan 8,92 FPS en Tsukuba y 8,87 en Fuji frente a 8,57 y 9,17 en la 55. Coinciden los doce BMP y los pasos en 2750. Ninguno de los 108 intervalos cumple 20 ms. No hubo mando físico, vuelta completa ni equipo de gama baja real.
+
+Desde la raíz, `python3.12 build/gfx56/compare.py`, `python3.12 build/gfx56/sync.py release` y `python3.12 build/gfx56/stages.py`. Próximo paso, compartir la decodificación de comandos GIF y preparar las primitivas una sola vez para todas las posiciones de la cuadrícula con color y Z privados. Validar primero 2517, 2600 y la ventana 2745 de Fuji, donde el trabajo medido aumentó.
+
+## Build 55 · geometría por GPU en Ultra
+
+[Principal AVX2](build/gfx55/Ultra55/Tourist%20Trophy.exe) · [Compatible SSE4.1](build/gfx55/Ultra55/Tourist%20Trophy%20Compatible.exe) · [Mediciones](PERFORMANCE.md) · [Diseño](ARCHITECTURE.md).
+
+Direct3D 11 procesa lotes compatibles de geometría, texturas, niebla y profundidad de una muestra privada. GpuGrid=Auto y Geometry=Auto. No se reducen las muestras ni se altera la simulación. La mayor parte de la geometría sigue en CPU. Ambas variantes pasan 4/4 CTest, --check y 134/134 comparaciones con la 54 cada una. La compatible se probó en el mismo PC con dos hilos de rasterización y sin GPU para las capturas. No hay validación en otro ordenador.
+
+En la principal, las ráfagas con acelerador por guion dan 8,57 FPS en pista en Tsukuba y 9,17 en Fuji frente a 8,55 y 8,82 en la 54. Sin vuelta completa ni mando físico. Ninguno de los 108 intervalos alcanzó 20 ms. Los doce BMP y los pasos del flip 2750 coinciden con la 54. Repetir con `python3.12 build/gfx55/compare.py` y `python3.12 build/gfx55/geometry.py release`. Bloqueo actual, sincronización entre lotes y rasterización repetida en CPU. Próximo paso, registrar lectores y escritores de páginas del GS para mantener color y Z en GPU hasta la primera lectura real de CPU.
+
+## Build 54 · carrera en Ultra con composición D3D11
+
+[Principal AVX2](build/gfx54/Ultra54/Tourist%20Trophy.exe) · [Compatible SSE4.1](build/gfx54/Ultra54/Tourist%20Trophy%20Compatible.exe) · [Pruebas](PERFORMANCE.md) · [Arquitectura](ARCHITECTURE.md).
+
+Las dos variantes comparten Graphics.ini en Ultra, GpuGrid=Auto, UltraSelector=1 y copia de PAL-Saves de Ultra53. Se trasladaron a D3D11 la reconstrucción de filas PAL, la combinación de nueve muestras y el contraste final de carrera. La geometría continúa en CPU. Se mantiene la cadencia PAL. CTest 4/4 por variante y dos series de 134/134 comparaciones exactas con la 53 en HD y Ultra. La compatible se probó también con dos hilos de renderizado y sin GPU en el mismo PC. Falta una máquina antigua real.
+
+Con acelerador por guion y sin mando físico, la 54 llega a 8,55 FPS de trabajo en pista en Tsukuba y 8,82 en Fuji. La 52 histórica daba 8,98 y 7,26. No se midió conducción en vivo de la 53. Las doce capturas y los pasos de la simulación coinciden con la 52. Ningún intervalo de los 108 registrados cumple los 20 ms. No se completó una vuelta ni se alcanzaron 50 FPS.
+
+Ejecutar `python3.12 build/gfx54/compare.py` para comprobar recorridos y `python3.12 build/gfx54/paired.py release` para aislar CPU y GPU. La RTX 3060 reduce el tiempo gráfico de las dos escenas de recta entre un 4,8 % y un 4,9 % en esta última prueba. El cuello de botella sigue en rasterizar las primitivas de cada muestra. El siguiente paso es mantener color y profundidad privados en GPU y agrupar dibujos compatibles antes de sincronizar con la CPU.
+
+## Build 53 · revisión de Ultra y Direct3D
+
+[Ejecutable de investigación](build/gfx53/Ultra53/Tourist%20Trophy.exe) · [Mediciones](PERFORMANCE.md) · [Diagnóstico](ARCHITECTURE.md). En la 52 se aceleraron mezcla, niebla y texturas. Tsukuba pasó de 7,48 a 8,98 FPS en pista y Fuji bajó de 8,62 a 7,26 FPS respecto a la medición histórica de la 51. Queda pendiente aislar la caída de Fuji. Se interrumpió el control adicional antes de la carrera al cambiar la prioridad a revisar el port.
+
+La 53 separa las muestras privadas de Ultra del contexto de Direct3D, restaura el paralelismo y las operaciones PAL con GPU y mide los tiempos de cada fase. Mantiene CPU por defecto. CTest 4/4, --check devuelve 0 y 134/134 comparaciones HD y Ultra coinciden con la 52. La 53 se probó con capturas guardadas, sin nueva conducción en vivo ni mando físico. La ruta experimental con lotes ya coincide con CPU en las cuatro capturas de Tsukuba, pero tarda más en la recta. En CPU se midió entre 0,1 % y 1,8 % más tiempo que la 52 en las repeticiones alternadas.
+
+Ejecutar `python3.12 build/gfx53/stages.py` para reproducir el desglose. Solo gráficos y filtro consumen 93–98 ms en dos escenas de recta frente a 20 ms disponibles. Próximo paso, agrupar las muestras privadas en GPU manteniendo los datos en sus recursos y comprobar consumidores antes de aplazar lecturas de memoria del GS. No alterar los campos PAL. No se han logrado 50 FPS.
+
+## Build 51 · Ultra51
+
+[Ejecutable independiente](build/gfx51/Ultra51/Tourist%20Trophy.exe) · [Mediciones y comandos](PERFORMANCE.md). Se optimizaron niebla, profundidad, composición, HUD e iluminación en CPU sin cambiar la simulación ni reducir muestras. CTest 4/4 y 134/134 comparaciones HD y Ultra idénticas a la 50. En Tsukuba los tres tramos antes de la escapatoria dan 7,02–7,88 FPS frente a 5,01–6,22 en la 50. Fuji Speedway 2005 da 8,48–8,76 FPS en recta. Acelerador por guion, sin mando físico ni vuelta completa. Sigue sin ser jugable a 50 FPS.
+
+Ejecutar `python3.12 build/gfx51/route.py` para leer las ráfagas y `python3.12 build/gfx51/bench.py release` para aislar el renderizado. Solo los gráficos consumen 120–128 ms en dos escenas de Tsukuba frente a 20 ms disponibles. Antes de continuar con otras funciones, perfilar y compartir la preparación de comandos de las nueve muestras GS de carrera manteniendo estados privados y validar con `python3.12 build/gfx51/verify.py release otra_carpeta_nueva`.
+
+## Build 50 · Ultra50
+
+[Ejecutable local](build/gfx50/Ultra50/Tourist%20Trophy.exe) · [HD por sesión](build/gfx50/Ultra50/Jugar%20HD.cmd) · [Configuración](build/gfx50/Ultra50/Graphics.ini). Mode=Ultra y UltraSelector=1. Se copió PAL-Saves desde Ultra49. Se mantiene la cadencia PAL y la cuadrícula de muestras de la 49. No se usa interpolación temporal. Las mezclas de paneles y varias pasadas de niebla e iluminación tienen rutas SIMD con comprobaciones del estado del GS. La caché evita inicializar las zonas que nunca se leerán fuera de los tramos cubiertos. El enlace de release usa los objetos vigentes de gfx46/core y perfil LLVM local scene2.profdata de 16 capturas para triangle.cpp y frame_capture.cpp.
+
+CTest 4/4. [Verificación HD y Ultra](build/gfx50/verified/results.csv) con 126/126 estados crudos, BMP GS y presentaciones a 1080p idénticos a la 49. En el recorrido ES por guion hasta 2261 se mantienen 520829968 pasos en 2250. Las 42 capturas coinciden con la 49 y las 33 con reproducción aislada coinciden también. No hubo retorno al escalado básico. El HUD de las secuencias de carrera se conserva. La variación de las miniaturas del circuito entre 1400 y 1401 sigue presente. No se comprobó conducción con mando físico.
+
+Desde la raíz, `python3.12 build/gfx50/check.py` verifica las capturas guardadas. `python3.12 build/gfx50/verify.py release otra_matriz` requiere una carpeta nueva. Para repetir la compilación local con entorno VS x64 y Ninja desde build, comprobar antes que no hay coretest ni compilación activa y ejecutar `python3.12 gfx50/full.py otra_build play_pal_preview graphics_test ipu_test video_test pss_audio_test`. No reutilizar objetos tras cambios de disposición de GraphicsBus.
+
+[Comparación](build/gfx50/comparison.txt). La mediana del selector baja de 116,65 a 105,31 ms, la de opciones de 146,20 a 134,01 ms y la de parrilla de 171,66 a 143,95 ms.
+
+No se alcanzan 50 FPS estables. El selector, las opciones y la parrilla siguen muy por encima de 20 ms. Los picos en 1441 y el cambio de color cerca de 1760 requieren aislar tiempos de carga y ejecución del juego. Priorizar la separación del coste de preparar geometría, copiar VRAM y repetir las muestras. La presentación PAL sigue a 50 Hz. Un presupuesto de 1,25 ms para 800 FPS está fuera del rendimiento medido.
+
+## Menús 49 · Ultra49
+
+[Ejecutable local](build/gfx49/Ultra49/Tourist%20Trophy.exe) con Mode=Ultra, UltraSelector=1 y copia de la partida de PAL48. Usar Ultra49. PAL49 es el control previo a optimizar las transiciones. Se mantienen los 15 puntos de muestreo del selector y los 9 de carrera. Al repetir un fotograma se reinicia la capa de interfaz para impedir acumulaciones. La presentación de las transiciones reutiliza el fondo del GS y conserva el recorte, la posición y el canal alfa. Se aceleran copias, sombras, reflejos, gradación del fondo y mezclas del selector. La caché comprueba las capas, los colores y el fondo de cada tramo. Sin cambios en la simulación.
+
+Desde la raíz, `python3.12 build/gfx49/desktop.py` compara las capturas guardadas. `python3.12 build/gfx49/verify.py release otra_matriz` requiere una carpeta nueva. [Matriz HD y Ultra](build/gfx49/verified/results.csv). [Transición del circuito](build/gfx49/Ultra49/PAL-Logs/desktop-1440.bmp) · [Cilindrada](build/gfx49/Ultra49/PAL-Logs/desktop-1480.bmp) · [Ficha de moto](build/gfx49/Ultra49/PAL-Logs/desktop-1655.bmp) · [Carga](build/gfx49/Ultra49/PAL-Logs/desktop-2010.bmp).
+
+CTest 4/4. Guion ES hasta 2261 sin mando físico. En 2250 se mantienen 520829968 pasos. 42 capturas de escritorio directas, 33/33 iguales a la reproducción independiente. Frente a la 48 solo cambian 1440 y 2010 entre las capturas comunes del ejecutable. En las 126 reproducciones se conservan estado crudo e imagen GS. Solo cambian las transiciones 1439–1441 y 2010–2011 en las imágenes HD y Ultra. Sigue habiendo variación local en las miniaturas del circuito entre 1400 y 1401. El HUD de las secuencias de carrera permanece idéntico.
+
+[Mediciones](GRAPHICS.md). Pendiente llegar a 20 ms de ciclo completo. Hay regresión en transiciones, primera entrada a cilindrada (71,15 a 80,13 ms) y parrilla. Próximo paso, perfilar por separado la geometría de la parrilla y las pasadas repetidas del selector, validar menús fuera del guion y medir intervalos interactivos.
+
+## Menús 48 · PAL48
+
+[Ejecutable independiente](build/gfx48/PAL48/Tourist%20Trophy.exe) con Ultra, UltraSelector=1 y copia de la partida de Prueba47. Usar PAL48, las carpetas Prueba48 y Menus48 contienen pruebas intermedias. Se respeta el recorte de la vista previa sobre el fondo del circuito. La selección por cilindrada usa composición a resolución de salida y caché de miniaturas. La ficha de la moto, los iconos y las opciones de conducción se dibujan sobre la escena una vez. Se recuperaron degradados y mezcla aditiva de la interfaz. El GS principal sigue ejecutando todos los dibujos.
+
+Desde la raíz, `python3.12 build/gfx48/check_menus.py` compara la salida de escritorio guardada. `python3.12 build/gfx48/verify.py menus nueva_revision` necesita una carpeta de resultados nueva. [Matriz HD y Ultra](build/gfx48/tested/results.csv). [Circuito 47](build/gfx48/base/PAL-Logs/desktop-1400.bmp) · [Circuito 48](build/gfx48/PAL48/PAL-Logs/desktop-1400.bmp) · [Cilindrada](build/gfx48/PAL48/PAL-Logs/desktop-1480.bmp) · [Moto](build/gfx48/PAL48/PAL-Logs/desktop-1655.bmp).
+
+CTest 4/4. Guion ES hasta 2112 sin prueba física del mando. En 2100 se mantienen 491149150 pasos. 114/114 estados crudos y BMP GS idénticos al control 47, salida 1080p distinta en 48 casos de menús. Las 27 capturas de escritorio coinciden antes y después de la caché y 15/15 coinciden con la reproducción aislada. En parejas consecutivas son idénticas las zonas medidas de idioma, cilindrada, cabecera y nombre de la moto. Hay variaciones en los bordes de las miniaturas del circuito entre 1400 y 1401. 1440 y 2010 siguen por la vía básica en transición. Pendiente comprobar otros recorridos y separar animación de vibración residual.
+
+[Medianas gráficas](build/gfx48/menus-ms.txt) en ms con python3.12 build/gfx48/benchmark.py, orden 47/48/48/47. Título 10,78 a 11,09. Circuito 36,62 a 37,38. Cilindrada 13,34 a 24,36 por el nuevo dibujo HD. Selector 234,25 a 231,70. Opciones 367,11 a 285,54. No hay 50 FPS estables. Próximo paso, reutilizar la composición de las capas estáticas de cilindrada y perfilar los pases 3D del selector.
+
+## Gráficos 47 · Ultra en Windows x64
+
+[Prueba47](build/gfx47/Prueba47/Tourist%20Trophy.exe) · [Mediciones](build/gfx47/ABBA.txt) · [Comparación](build/gfx47/compare/results.csv). Mode=Ultra y UltraSelector=1. Partida copiada desde Prueba46. El ejecutable registró 1280 líneas de muestras en el selector y 1536 en Tsukuba. CTest 4/4. Guion ES hasta 2261 sin acelerador ni prueba física del mando. En 2250 se mantienen 520829968 pasos. Coinciden con 46 las 18 capturas de escritorio y 150/150 reproducciones HD y Ultra, incluidas 48 consecutivas por modo en cinco tramos. Siguen discrepando 20 referencias históricas por modo respecto a su estado original.
+
+Desde la raíz, `python3.12 build/gfx47/desktop.py` comprueba la salida guardada. `python3.12 build/gfx47/verify.py final control2` requiere un directorio de salida nuevo. `python3.12 build/gfx47/time.py` compara las dos versiones. El selector baja de 249,59 a 158,81 ms y Tsukuba queda en 134–158 ms gráficos. Sigue pendiente alcanzar 20 ms de ciclo completo. Próximo paso, perfilar por separado la geometría y los pases de color en cada muestra de carrera. Mantener los lotes de filas en los trabajadores, pues quitarlos cambió la captura 2248 y empeoró los tiempos.
+
+## Gráficos 46 · escritorio Ultra verificado
+
+[Prueba46](build/gfx46/Prueba46/Tourist%20Trophy.exe) · [Informe](GRAPHICS.md). Se mantiene Mode=Ultra y se copió la partida de Prueba45 sin cambiar la original. F9 muestra la ruta activa. Jugar HD.cmd inicia HD para la sesión. La prueba anterior omitía el enlace real de escritorio. Los objetos antiguos daban una imagen distinta al repetir los comandos GIF. Recompilar los 32 objetos CORE y catálogo junto al rasterizador y el ejecutable corrigió el fallo. No volver a enlazar objetos anteriores a los cambios de GraphicsBus.
+
+Desde la raíz, python3.12 -B build/gfx46/desktop.py valida las capturas guardadas. 10/10 con verificación y 18/18 sin ella en el ejecutable, hasta flip 2261 con guion ES y sin acelerador. 150/150 estados crudos preservados, CTest 4/4. No se verificó conducción física. Coste Ultra en Tsukuba 156–163 ms y selector 260 ms por reproducción. Pendiente reducir tiempo de muestras y comprobar más menús con recorridos reales. La limpieza retiró 21,93 GB de resultados regenerables y archivos PCH antiguos. Usar gfx45/matrix y perf43/final-matrix como referencias, ver inventarios en gfx46.
+
+## Gráficos 45 · corrección de fase PAL
+
+[Prueba45](build/gfx45/Prueba45/Tourist%20Trophy.exe) · [Informe](GRAPHICS.md). HD por defecto. Capturados 48 flips en cinco series con guion ES de Tsukuba hasta 2530, sin acelerador ni prueba física. HD y Ultra conservan RGB, VRAM y volcados crudos en 96/96 reproducciones nuevas. En la región superior de Tsukuba los desplazamientos verticales enteros pasaron de 22/22 a 0/22 en cada modo. HD mantiene una transición global con desplazamiento y cuatro en la región central. Ultra mantiene el detalle en ambas fases y verifica 24 centros de carrera y ocho de selector. Las 27 históricas coinciden en crudo con el control en ambos modos. Persisten 20 discrepancias históricas. CTest 4/4, --check y --boot-test 420 correctos.
+
+Repetir desde raíz con python3.12 -B build/gfx45/verify.py nueva build/gfx45/final/frame_replay.exe y python3.12 -B build/gfx45/check.py nueva. Control 44 y CSV en build/gfx45. El bloqueo sigue siendo el coste de Ultra, especialmente el selector, y la falta de una prueba de presentación en movimiento. Siguiente paso, perfilar las dos pasadas de la moto en página 352, seguir el HUD en las transiciones HD restantes y medir la ventana real sin modificar el reloj del juego.
+
+## Gráficos 44 · prueba local independiente
+
+[Prueba44](build/gfx44/Prueba44/Tourist%20Trophy.exe) · [Informe gráfico](GRAPHICS.md). El lote 43 sigue como control. HD recupera detalle de la superficie 640×512 en 21 escenas. Ultra experimental valida el centro de una cuadrícula 1920×1536 en esas 21. Salida 1920×1080 con 1440×1080 activos. Legacy reproduce 27/27 BMP HD del 43. Los tres modos conservan el estado crudo de 27/27. Referencia adjunta a los paquetes 7/27. CTest 4/4, --check y --boot-test hasta flip 420. Sin prueba de conducción ni mando físico.
+
+Desde la raíz, python3.12 -B tools/AuditPalRows.py build/gfx44/v6/frame_replay.exe build/perf43/final-matrix build/gfx44/otra-auditoria en carpeta nueva. Resultados actuales en build/gfx44/report6. Bloqueo de exactitud en páginas 160 y 80. Próximo paso, registrar fases XYOFFSET y dibujos de HUD en el paquete 91 de tsu-coast y comparar una secuencia nueva de flips consecutivos con tools/PalJitter.py. No inferir el primer dibujo incorrecto del último cambio de un byte.
+
+## Lote 43 · validación local
+
+Ejecutable final en `build/perf43/Prueba43/Tourist Trophy.exe`, SHA-256 C55D8B68FD6288F895E8778FB7F93A7BBE59E218C86BD63948AECC3A5774F355. La carpeta Lote43 contiene una prueba intermedia. El 42 sigue intacto. ABBA de paquetes en ms del 42 al 43, selector 25,79 → 13,56, contrarreloj 22,68 → 20,38, Motegi 14,20 → 11,91, dividida 18,84 → 17,63. Apertura 905 sube 0,016 ms. La primera imagen del selector baja de 40,76 a 35,95 ms. Sin medida interactiva del 43 ni prueba de 50 Hz sostenidos.
+
+Pasaron 4/4 CTest, 4096 dibujos sintéticos, --check y --boot-test. En el flip 400 coincide el estado volcado de 40 425 777 bytes con el control 42. Las 27 capturas coinciden entre versiones en BMP y datos crudos, 7/27 cumplen la referencia RGB y VRAM. Persisten 20 fallos históricos. GPU experimental desactivada por defecto. No se probaron conducción, guardado ni latencia física. Detalle en PERFORMANCE.md.
+
+En la última manual del 42 hubo 40,725 ms/flip de 4650 a 5900. El pico 3800–3850 alcanzó 67,18 ms/flip y 1,483 millones de pasos por flip. No atribuir todo el tiempo fuera del VIF al EE. El 43 deja muestras de PC en pal-pc.log por ventana de 50 flips. Son frecuencias de paso. TT_NO_PC_SAMPLES=1 las desactiva y TT_TRACE_RPC=1 recupera el detalle de argumentos. Próximo paso, cruzar muestras y tiempos de la siguiente ejecución en la misma escena antes de elegir unidades de recompilación. El arranque por sí solo no acredita una ruta de carrera.
+
+Comandos desde la raíz con un directorio de resultados nuevo
+
+    python3.12 -B tools/PalWindows43.py build/perf43/Prueba43/PAL-Logs build/perf43/manual43.csv
+    python3.12 -B tools/BenchPal41.py build/perf43/frame_replay.exe build/frame_replay.exe build/perf43/repeticion build/contra-baseline.bin build/motegi3300.bin build/split-2820.bin build/hd-source-1180.bin build/hd-opening905.bin build/hd-opening1030.bin build/hd-opening1340.bin --warmup 2 --samples 18
+    python3.12 -B tools/ComparePalFrames.py build/perf43/frame_replay.exe build/frame_replay.exe build build/perf43/repeticion-raw --raw
+
+El primer comando necesita la sesión interactiva. El último devuelve 2 por fallos de referencia y 1 ante divergencias entre versiones. Se reutilizaron los objetos generados con build/perf43/relink.py desde build. Cambiar el directorio release al repetir el enlace.
+
+
+## Diagnóstico posterior al lote 42 · sin cambios del juego
+
+Sigue vigente build/perf42/Lote42/Tourist Trophy.exe. No hay sesión de carrera del 42 en PAL-Logs. En la última manual del 41, de 2300 a 4150, hubo 44,93 ms/flip y 31,62 ms de VIF inclusivo. En la ventana de 1550 a 1600 hubo 68,74 ms/flip y solo 7,40 ms de VIF. En capturas del 42 el principal coste sostenido fue el dibujo por bandas y el selector mostró 9,91 ms en 48 dibujos de 8 bits sin caché. Diagnóstico local en build/perf42/diagnostico. Ver PERFORMANCE.md. No se modificaron fuentes de producción ni el ejecutable, no se midieron FPS interactivos nuevos.
+
+Desde raíz, los perfiles ya compilados se pueden repetir con un destino nuevo, sin otra prueba simultánea.
+
+    $env:TT_REPLAY_HD=1
+    ./build/perf42/diagnostico/coarse.exe build/contra-baseline.bin build/perf42/diagnostico/otra-contra.bmp 14
+    ./build/perf42/diagnostico/detail.exe build/hd-source-1180.bin build/perf42/diagnostico/otro-selector.bmp 14
+
+Bloqueo de atribución, falta una carrera del 42 con cadencia y perfil EE. Próximo experimento para carrera, medir por lote la ruta de píxel y su cobertura, después comparar reparto según carga y reducción de barreras con la referencia intacta. Para el selector verificar reutilización en capturas consecutivas antes de ampliar cachés. No sumar fases inclusivas.
+
+## Lote 42 · AVX2, superficies GS y vídeo HD
+
+Ejecutable local build/perf42/Lote42/Tourist Trophy.exe. SHA-256 B7E87C83F88A1A5B73798EA237FB42B666AE162965A6E9214436419CFC2A5E4C. El lote 41 y las variantes intermedias se conservan. Se mantiene la temporización PAL, salida 1920×1080, audio y ruta CPU. El último registro manual del 41 llega al flip 4150, con 22,49 y 23,43 imágenes cambiadas/s y cero descartes en las dos últimas ventanas. No hay medición interactiva del 42.
+
+ABBA final en build/perf42/abba42, 24 muestras calientes por versión y escena. Tiempo de paquetes sin lectura TFR1 ni post HD. Contra 26,00 a 20,43 ms, Motegi 16,98 a 12,50, split 23,56 a 17,93, selector 26,78 a 23,91, apertura 905 de 2,59 a 1,28. Son costes parciales. 27/27 BMP y volcados gráficos idénticos entre versiones, siete referencias completas y veinte fallos históricos. 4096 triángulos de prueba coinciden. CTest 4/4, --check y --boot-test correctos, 297 campos, 53 IRQ y 295 informes. Estado del flip 400 idéntico al control 41 repetido. Sin prueba de conducción, progresión, guardado ni latencia física en la nueva build.
+
+El informe PERFORMANCE.md separa tiempos de paquetes, lectura y postprocesado. Se reutilizaron los objetos de CORE y catálogo. Compilación con entorno VS x64 y Ninja tras descartar otros procesos. build/perf42/linkHD.py y linkFinal.py registran las rutas independientes usadas y requieren destinos nuevos. No reutilizar las carpetas con datos. Desde la raíz para repetir con la caché actual y respaldos previos.
+
+    if(Get-Process *coretest*,ninja,clang*,cl,msbuild,cmake -ErrorAction Ignore){throw "ocupado"}
+    cmake --build build --target video_test pss_audio_test graphics_test ipu_test frame_replay play_pal_preview coretest
+    ctest --test-dir build -R 'graphics_dma|ipu_setup|pal_video|pss_audio' --output-on-failure
+    python3.12 -B tools/ComparePalFrames.py build/perf42/frame_replay.exe build/frame_replay.exe build build/perf42/nueva-matriz --raw
+    python3.12 -B tools/BenchPal41.py build/perf42/control.exe build/frame_replay.exe build/perf42/nueva-abba build/contra-baseline.bin build/motegi3300.bin build/split-2820.bin build/hd-source-1180.bin build/hd-opening905.bin build/hd-opening1030.bin build/hd-opening1340.bin --warmup 2 --samples 12
+
+El 2 de ComparePalFrames indica fallos históricos, el 1 indica divergencia. Bloqueo actual, falta la traza de uso real del lote 42. Siguiente paso, comparar las ventanas 2900–2950 y 4100–4150 con manual41 solo si coinciden escena y carga. Cruzar pal-timing, pal-scanout, pal-vif y pal-present. El VIF inclusivo contiene trabajo GS. No duplicar el coste. Continuar con el coste de las capas del selector y las bandas de escena.
+
+## Lote 41 · rendimiento y coherencia de memoria
+
+Prueba local en build/perf41/Prueba-PAL/Tourist Trophy.exe, SHA-256 44566AD28E086902C8F9D304B93BB48C09CCF82923EC379A9B3FD92DDE3D9A70. Se conserva el lote 40. Pool persistente para GS y HD, lotes adicionales con comprobación de páginas y separación de Z. D3D11 por páginas residentes y encadenamiento EE opcionales, desactivados de serie. Sin cambio de reloj, contenido, audio o resolución.
+
+En build/perf41/session/summary.csv, ABBA de replay y post HD, 24 muestras calientes por versión. Bajo carga externa estimada del 70 al 97 % en el conjunto de tandas, contra 228,41 a 88,19 ms, Motegi 86,57 a 42,92 y split 288,73 a 106,37. La carga fue variable. No son FPS jugables ni una réplica de carrera. 27/27 BMP de campo y HD iguales al control del lote 40, 27/27 estados iguales al control instrumentado. Solo 7/27 coinciden con RGB y VRAM grabados. Siguen las 20 divergencias históricas. 4/4 CTest, --check y --boot-test correctos, 297 campos, 53 IRQ de temporizador, 295 informes de mando. Sin conducción ni prueba física. Ver PERFORMANCE.md.
+
+Comandos desde la raíz en entorno VS x64, siempre con un destino nuevo. Antes de compilar comprobar coretest, ninja, clang, cl, msbuild y cmake. Se reutilizaron los objetos generados con los comandos Ninja de compilación y enlace en build/perf41/link2.py y link3.py. Estos scripts apuntan a salidas ya ocupadas. Para una recompilación ordinaria preservar antes los ejecutables y las salidas.
+
+    cmake --build build --target video_test pss_audio_test graphics_test ipu_test frame_replay play_pal_preview coretest
+    ctest --test-dir build -R 'graphics_dma|ipu_setup|pal_video|pss_audio' --output-on-failure
+    python3.12 -B tools/ComparePalFrames.py build/perf41/pool.exe build/frame_replay.exe build build/perf41/otra-raw --raw
+    python3.12 -B tools/BenchPal41.py build/perf41/base.exe build/frame_replay.exe build/perf41/otra-abba build/contra-baseline.bin build/motegi3300.bin build/split-2820.bin build/hd-source-1180.bin build/hd-opening905.bin build/hd-opening1030.bin build/hd-opening1340.bin --warmup 2 --samples 12
+
+Bloqueo de medición. El lote 40 y el 41 solo aportan arranque hasta flip 400. La CPU llegó a saturarse por trabajo externo. Próximo paso, contrastar ABBA con carga baja y cruzar pal-timing, pal-present, pal-scanout y pal-vif en una carrera de la misma ejecución. TT_PROFILE_DISPATCH=1 mide aciertos de carrera y catálogo. Evitar sumar VIF inclusivo al trabajo gráfico que contiene. Consultar PERFORMANCE.md para cifras, límites y variantes.
+
+## Lote 40 · coste de carrera y prueba independiente
+
+Carpeta build/perf40-d0276301df0e477dad8927552b976c9c/prueba40/Tourist Trophy.exe. SHA-256 518A476942A0238146A8DE40C05CEC2031172C9370BEE1A84B82A91008DE2B20. Se conserva el EXE raíz y las pruebas previas. En pal-present.log del lote 39 hubo 11,18 y 11,44 imágenes cambiadas/s con cero descartes al final. Los flips 2900 a 2950 tardaron 3875 ms. El productor tardó más que la presentación en esos intervalos.
+
+Cambios en código local. VU1 460 transforma dos componentes por vez y reutiliza la matriz. Rasterización con AVX2 para tres estados de niebla, índices de paleta precalculados y pases completos de franjas independientes en paralelo en CPU. TT_SERIAL_STRIPS=1 conserva el camino anterior para esas franjas. Se descartó la variante de 64 colas por resultados mixtos. Historial circular EE y control de presupuesto conservan el umbral. Presentación directa evita copia de escena y detección innecesaria de líneas duplicadas. Sin cambios de reloj PAL.
+
+En ab4.log antes de añadir la medición VIF de escritorio, ABBA, 24 muestras calientes por binario, mediana de replay_ms + hd_post_ms sin EE ni pantalla. Contra 55,58 a 53,36 ms, Motegi 34,52 a 32,46, split 81,70 a 78,10, apertura 4,89 a 5,16. Las primeras tandas variaron según carga. No acredita tiempo real. En final-matrix/summary.csv los BMP de campo y 1080p coinciden entre versiones en 27/27 capturas. Solo 7/27 coinciden con RGB y VRAM de referencia. Persisten 20 fallos de ambas versiones. CTest 4/4 y --check y --boot-test con ISO devuelven 0, 297 campos, 53 interrupciones y 295 informes de mando. Sin conducir. El arranque generó pal-vif.log. Falta medir la nueva versión durante carrera.
+
+Desde raíz con VS activado y sin coretest ni compilaciones concurrentes. Conservar capturas y binarios previos. Usar otro destino nuevo en cada ejecución.
+
+    cmake --build build --target video_test pss_audio_test graphics_test ipu_test frame_replay play_pal_preview coretest
+    ctest --test-dir build -R 'graphics_dma|ipu_setup|pal_video|pss_audio' --output-on-failure
+    python -B tools/ComparePalFrames.py build/perf40-d0276301df0e477dad8927552b976c9c/frame_replay.exe build/frame_replay.exe build build/perf40-d0276301df0e477dad8927552b976c9c/siguiente
+
+Salida 2 por diferencias históricas, 1 si cambia la comparación o no hay muestras. --warm 12 añade ABBA. En prueba40/PAL-Logs cruzar pal-scanout.log, pal-present.log, pal-vif.log y pal-timing.log por intervalos de 50 flips de la siguiente ejecución interactiva. VIF es inclusivo y puede contener subidas y dibujo, evitar sumarlos dos veces. Aislar las barreras del rasterizador y las lecturas de vuelta antes de activar D3D. En 15 capturas la primera diferencia VRAM cae en la página 160 y en cinco en la 80.
+
+## Lote 39 · rasterización y órdenes SPU2
+
+Prueba separada en build/perf39-d0276301df0e477dad8927552b976c9c/prueba/Tourist Trophy.exe. SHA-256 0ECE7801A8DB523EBF68D302E34FFD431CF33006D91469E62EE592D913D3B570. Ejecutable de raíz intacto. CTest 4/4, --check y --boot-test con ISO devuelven 0. Arranque de 297 campos, 53 interrupciones y 295 informes de mando. Sin conducir. El arranque con TT_TEST_TRACK_OUTPUT=1 y TT_TRACE_SPU_KEYS=1 no registró KON en desktop-boot.log. Audio audible pendiente.
+
+SSE2 en pesos e interpolación de triángulos. Seis imágenes HD idénticas entre versiones. Cuatro coincidencias de RGB y VRAM con referencia. Persisten divergencias previas en fuji-gas y tsu-throttle (2). En ab2.log, muestra 11 de 20 ordenadas tras descartar primera de cada serie ABBA, suma replay_ms + hd_post_ms sin EE ni presentación. Contra 52,46 a 51,17 ms, Motegi 34,27 a 31,68, partida dividida 80,12 a 78,56, apertura 4,83 a 4,84. Variabilidad alta, Motegi empeoró en ab.log. No acredita 60 FPS. Salida escalada 1920×1080, F10 anamórfico, sin ampliar cámara.
+
+PDISPU2.IRX op 4 en 0x11b8 y 0x161c combina flags de los dos núcleos separados por 0x1d0. KOFF 0x1000 toma +1b8 y KON 0x800 toma +1b4. Worker 0xfec excluye KON de KOFF. +4 selecciona escrituras parciales (0x1328). Mezclador anfitrión de 48 voces, conserva registros y reinicia al recibir KON. Pruebas sintéticas de la voz 47. ENDX invitado sin cambios. Pendientes envolventes, efectos, música y comprobación con muestras reales de carrera.
+
+Desde raíz con entorno VS tras descartar coretest, Ninja y compiladores activos, conservar copia previa de frame_replay.exe y PAL-Preview.
+
+    cmake --build build --target video_test pss_audio_test graphics_test ipu_test frame_replay play_pal_preview coretest
+    ctest --test-dir build -R 'graphics_dma|ipu_setup|pal_video|pss_audio' --output-on-failure
+    $env:TT_REPLAY_HD='1'
+    build/frame_replay.exe build/motegi3300.bin build/motegi-nuevo.bmp 11
+
+Repetir con salida inédita. Ver build2.log y ab2.log del lote. Próximo paso, contrastar KON y KOFF con una captura RPC 4 que contenga voces activas, medir coste de rasterización por bandas y localizar la primera escritura divergente en Fuji y Tsukuba antes de modificar el camino GPU.
+
+## 30/12/2026 · Lote 38, presentación y audio
+
+Build separada build/hd38-d0276301df0e477dad8927552b976c9c/prueba/Tourist Trophy.exe, SHA-256 C98BFB0197E5690D99FA58238D612DD4878219A94A7F5BDAD76FB223CA0F9C37. Raíz sin cambios del lote 37. --check y --boot-test con ISO por argumento devolvieron 0. 297 campos, 53 interrupciones de temporizador, 295 informes de mando con XInput conectado sin conducir. La prueba técnica no acredita el audio audible, carreras ni campaña.
+
+Se retiró la mezcla temporal de la presentación de diagnóstico. El hilo consume nuevas entregas por número de serie y registra presentaciones, imágenes cambiadas y descartes en pal-present.log. La imagen activa habitual es 1440×1080 en salida 1920×1080 con barras. F10 alterna expansión anamórfica, solo apropiada con contenido ya preparado para 16:9. No amplía el campo de visión. Monitor pequeño recibe escala. PAL mantiene periodos de 20 ms, sin interpolación ni cambios de simulación. El filtro SSE2 procesa cuatro píxeles por grupo y entrega a otro búfer, ahorrando la copia intermedia. XAudio2 evita reenviar volumen y tono si siguen iguales. CTest 4/4 (pal_video, pss_audio, graphics_dma, ipu_setup). Contraste escalar en todos los píxeles incluidos bordes y alfa.
+
+Medianas del filtro aislado en ms, 40 muestras calientes alternadas por versión. contra-baseline 2,069 a 0,631, motegi3300 1,758 a 0,488 y split-2820 1,954 a 0,527. 126 imágenes iguales. Mediana de cinco muestras calientes de replay_ms + hd_post_ms con TT_REPLAY_HD=1, sin EE ni presentación. Motegi 44,70 ms, contra-baseline 56,07 ms, split 97,59 ms y apertura 6,27 ms. No son FPS de juego. Los cuatro coinciden en RGB y VRAM. fuji-gas y tsu-throttle difieren de la referencia guardada incluso con el binario previo, ambos devuelven 2. gs-bike1658 no admite el formato. Las seis imágenes HD generadas coinciden entre binarios. No hay certificación de ausencia de errores visuales ni de 60 FPS.
+
+Directorio build/hd38-d0276301df0e477dad8927552b976c9c. Conservar copias de frame_replay y de la vista previa anterior. Comprobar procesos antes de compilar. Desde la raíz en pwsh 7 con entorno de VS y clang++:
+
+    cmake --build build --target video_test pss_audio_test graphics_test ipu_test frame_replay play_pal_preview coretest
+    ctest --test-dir build -R 'graphics_dma|ipu_setup|pal_video|pss_audio' --output-on-failure
+    $env:TT_REPLAY_HD='1'
+    & ./build/frame_replay.exe build/motegi3300.bin build/motegi-nuevo.bmp 6
+    clang++ -O3 -ffp-contract=off -std=c++20 tools/BenchPalFinish.cpp -o build/bench-hd.exe
+    & ./build/bench-hd.exe build/motegi-nuevo.bmp.1080.bmp
+
+Ver bench.log, ctest.log, final-*.log, build2.log y build3.log. Para probar la copia separada, seleccionar la ISO de la raíz. Siguiente paso localizar primer paquete con divergencia en Fuji y Tsukuba. Capturas TFR1 dependen de la versión. No activar TT_GPU por defecto sin validar tiempos calientes y fidelidad. Perfilar pasadas costosas en capturas de carrera, comprobar audio de motos y panorámico real. No extrapolar tiempos del filtro a rendimiento del juego.
+
+## 30/12/2026 · Lote 37, optimización de escritorio y callbacks
+
+Por petición del usuario, Tourist Trophy.exe actualizado en raíz. SHA-256 1C0B7A6FADF4DE9B2466FC0B4A12F39E9818DA1365011E6C5F701F0A58D9BF42. Anterior AD759C965519F9C2CD07C54320ECC98AEB21F840E41D573846DBF9C17F440655 en build/opt37-5932f57714dd4f9e8f6884157cdb223a/before/Tourist Trophy.exe y .original. --check de la ISO PAL en raíz devolvió 0. Archivo incorrecto rechazado en copia con código 2. Sin jugar ni tocar partidas.
+
+CNG SHA-256 completo y lectura secuencial, diagnóstico con menos vaciados, servicios y entrega de IRQ separados del despacho frecuente. Tres --boot-test por versión, tiempos totales 11370/10910/11101 ms antes y 8925/8891/8664 ms después. Medianas 11101 y 8891 ms (19,9 % menos). Tramo 150–400, medianas 2250 y 2125 ms. Mismo SHA-256 de los seis registros desktop-boot.log y mismos pasos en los seis puntos. No extrapolar a carreras ni FPS.
+
+Compilación 8/8, auditoría 23/23, 1.056 servicios y 168.064 lecturas MCSERV. Caché limitada de decodificación inmutable y semillas 52–54. 17.459 de 24.529 entradas generadas y enlazadas alcanzaron retorno (+46, 40 de prefijo y 6 sin comparación). Solo prefijo 5.897, sin comparar 1.173. Cero diferencias en 90.687, 63.598 y 47.289 vectores. Ocho saltos pendientes.
+
+Arranque privado sin tarjeta ni mando. La captura de 72 palabras por evento coincide en las 52 anteriores con el lote 36. 1.432 rutas directas, 66 MCSERV y 300 con SignalSema sin divergencia en efectos observados. Se contrastan cantidad y último ID de SignalSema, no toda la secuencia. 4 casos con dos señales. Contexto de kernel condicional con IE/EIE del Status 10011, sin verificar la transición de privilegio ni toda la memoria del IOP. 1.798 retornos aislados RPC_END y 15 corrupciones detectadas.
+
+Preservar pal-{prefix,pending}-before37.tsv y pal-before-batch37.tsv. Usar rg en PATH. La captura ya existe, no sobrescribir. Script de medición bench2.ps1 bajo build/opt37-5932f57714dd4f9e8f6884157cdb223a (primer intento bench.ps1 esperaba ocho puntos y hay seis). Usar nombre de carpeta nuevo por serie. El enlazador avisó de DllMain de xinput.lib. No reinstalar el ejecutable sin autorización.
+
+    if(Get-Process *coretest*,ninja,clang*,cl,msbuild,cmake -ErrorAction Ignore){throw 'ocupado'}
+    cmd.exe /d /c 'call "%ProgramFiles%\Microsoft Visual Studio\2022\Community\VC\Auxiliary\Build\vcvars64.bat" && cmake --build build --target pal_diff coretest card_test catalog_ops_test unaligned_test ipu_test graphics_test play_pal_preview' *> build/diff-batch37.log
+    & ./tools/Test-PalRpcDelivery.ps1
+    & ~/AppData/Local/Python/bin/python.exe -B tools/AuditPal.py --diff --check --disc-strb --edges build/swarm-copy-0213bf74-2c25-4c6e-a992-e5539fa08e0e/trace.edges.tsv --heap-logs build/swarm-decomp0.log build/heap-f2d2cfeb-ba2e-4918-9f4e-a4a1a0dde6ac *> build/swarm-batch37.log
+    & ~/AppData/Local/Python/bin/python.exe -B tools/RankPalDiff.py build/swarm-copy-0213bf74-2c25-4c6e-a992-e5539fa08e0e/trace.edges.tsv --before build/pal-before-batch37.tsv
+    & ~/AppData/Local/Python/bin/python.exe -B tools/ProfilePalPending.py
+    & ~/AppData/Local/Python/bin/python.exe -B tools/ProfilePalPending.py --prefixes
+
+Captura original en carpeta build con TT_VERIFY_RPC=1 y TT_DISC absoluto, sin TT_CARD ni TT_PAD_SEQUENCE, cmd.exe /d /c "coretest.exe --stream <core-local.bin >NUL 2>rpc-boot37.log". Ver rpc37-final.log. El primer intento del oráculo rechazó Status de usuario en SYNC. El control de privilegios se conserva. Próximo paso verificar entrada y salida real de excepción, capturar cada señal y validar payloads IOP. 233 entradas siguen en 4fe324. No sumar pruebas de callbacks a los retornos globales.
+
+## 30/12/2026 · Lote 36, respuestas RPC e interrupciones SIF
+
+Compilación privada 5/5, auditoría 23/23, 1.056 comprobaciones de servicios sin diferencias y 168.064 lecturas MCSERV. Semillas 50 y 51. 17.413 de 24.529 entradas generadas y enlazadas alcanzaron retorno (+36, 13 antes sin comparar y 23 de prefijo). 5.934 solo prefijo y 1.182 sin comparar. Las matrices dieron 90.641, 63.590 y 47.279 vectores respectivamente, cero diferencias y ninguna pérdida de retorno. Ocho saltos pendientes. Se conservó el ejecutable público del lote 35.
+
+Arranque privado sin tarjeta ni guion, 297 campos de vídeo, 53 interrupciones de temporizador, 0 informes de mando. La captura rpc-irq36.bin contiene 1.798 respuestas RPC_END a lo largo del arranque, 23 BIND y 1.775 CALL. El contador al final de la sesión indica 1.796 paquetes SIF y tiene alcance distinto. Verificados campos definidos, liberación del paquete, estado del cliente, retorno de IRQ y un rearme por respuesta. El control detectó 15 corrupciones deliberadas en copias en memoria. Se añadió validación de rango y manejador antes de escribir en eeBuffer.
+
+Pruebas adicionales fuera del 23/23. Decodificación independiente desde 5010f0 con la tabla de skin-ram.bin, 1.432 casos síncronos y 66 condicionales de tarjeta con callback 4dfee0 sin diferencias en los efectos observados. Otros 300 sin iSignalSema requieren observar SignalSema y callback real. 1.798 comparaciones nativas hasta el retorno de 5015e8 con clientes aislados sin callback ni semáforo. No sumarlas al inventario global. No valida toda la carga útil del IOP ni la campaña.
+
+Repetir la verificación guardada con & ./tools/Test-PalRpcDelivery.ps1 (build/rpc36-final2.log). Para recapturar preservar antes los ficheros, nunca truncar rpc-irq36.bin. El primer intento con --stream sin entrada binaria abortó. Usar core-local.bin por stdin y separar la salida binaria de stderr como en rpc-boot36d.log. Comandos desde la raíz con rg en PATH.
+
+    if(Get-Process *coretest*,ninja,clang*,cl,msbuild,cmake -ErrorAction Ignore){throw 'ocupado'}
+    cmd.exe /d /c 'call "%ProgramFiles%\Microsoft Visual Studio\2022\Community\VC\Auxiliary\Build\vcvars64.bat" && cmake --build build --target pal_diff coretest card_test catalog_ops_test unaligned_test ipu_test graphics_test' *> build/diff-batch36.log
+    if(Get-Process *coretest*,ninja,clang*,cl,msbuild,cmake -ErrorAction Ignore){throw 'ocupado'}
+    $env:TT_DISC=(Get-Item -LiteralPath 'Tourist Trophy TRRS.iso').FullName
+    $env:TT_VERIFY_RPC='1'; $env:TT_CARD=$null; $env:TT_PAD_SEQUENCE=$null
+    Set-Location -LiteralPath build
+    if(Test-Path rpc-irq36.bin){throw 'captura previa'}
+    cmd.exe /d /c "coretest.exe --stream <core-local.bin >NUL 2>rpc-boot36d.log"
+    $rc=$LASTEXITCODE; Get-Content rpc-boot36d.log -Tail 4;exit $rc
+    # Volver a la raíz en una nueva sesión de pwsh.
+    & ~/AppData/Local/Python/bin/python.exe -B tools/AuditPal.py --diff --check --disc-strb --edges build/swarm-copy-0213bf74-2c25-4c6e-a992-e5539fa08e0e/trace.edges.tsv --heap-logs build/swarm-decomp0.log build/heap-f2d2cfeb-ba2e-4918-9f4e-a4a1a0dde6ac *> build/swarm-batch36.log
+    & ~/AppData/Local/Python/bin/python.exe -B tools/RankPalDiff.py build/swarm-copy-0213bf74-2c25-4c6e-a992-e5539fa08e0e/trace.edges.tsv --before build/pal-before-batch36.tsv
+    & ~/AppData/Local/Python/bin/python.exe -B tools/ProfilePalPending.py
+    & ~/AppData/Local/Python/bin/python.exe -B tools/ProfilePalPending.py --prefixes
+
+Conservar pal-{prefix,pending}-before36.tsv y pal-before-batch36.tsv. Siguiente paso instrumentar SYSCALL 66 en 4fdf84 además de −67 en 4fdf94, capturar cliente+1c/+20 y tabla antes de cada IRQ. En la prueba condicional con skin-ram, evento 69 pasó por 478c08 y alcanzó 4fdf84. No asumir el mismo callback durante todo el arranque. 233 entradas siguen en 4fe324. FILEIO de IOPRP300.IMG contiene el registro de 80000001 (módulo 19910, offsets 2518/251c y 2538), falta validar disponibilidad en el estado CORE. SIFCMD BIND escribe +14/+1c y +20/+24/+28 en hexadecimal. No inferir +10/+18 sin estado del pool.
+
+## 30/12/2026 · Lote 35, SYSCALL 119 y ejecutable de prueba
+
+A petición del usuario se actualizó Tourist Trophy.exe en la raíz. SHA-256 AD759C965519F9C2CD07C54320ECC98AEB21F840E41D573846DBF9C17F440655. Anterior B992E53ED39FD3C4EBFEF0DF7B3F119E5A7B361ACB3BFFF077F59409F6FA2F47 en build/backup35-170f210e77db43d7a05ee0777846e57c/Tourist Trophy.exe, con preview.exe anterior en la misma carpeta. Copia probada en build/desktop35-170f210e77db43d7a05ee0777846e57c. --check y --boot-test devolvieron 0 con la ISO PAL, 297 campos, 53 interrupciones de temporizador y 1.796 paquetes SIF. --check repetido en raíz con salida 0. No se usaron partidas ni mando. Build local de prueba con TT_FAST_TRACE, sin certificar campaña, portabilidad o versión final.
+
+Compilación 9/9, auditoría 23/23, 1.056 servicios y 168.064 lecturas MCSERV. Semillas 40–49. De 24.529 entradas generadas y enlazadas, 17.377 con retorno (+95, 65 de prefijo y 30 sin comparar), 5.957 solo prefijo y 1.195 sin comparar. Cero diferencias en 90.605 vectores de retorno, 63.582 de primera y 47.268 de segunda llamada. Sin pérdidas de retorno. Ocho saltos pendientes.
+
+Session::receiveCommand valida la longitud de BIND y CALL antes de modificar el buzón. Ocho regresiones directas. TestPalSifSubmission compara registros, cambios de memoria, descriptores y comando de 64 bytes al alcanzar 4fe324. 644/709 casos de 227 entradas coinciden. Se excluyeron 53 descriptores de datos, 9 por presupuesto de escritura y 3 por cabecera. La carga útil completa, respuesta RPC, interrupción y rearme no se compararon. No sumar esta evidencia a retornos.
+
+ABI privada de 3.504 bytes. Conservar build/pal-{pending,prefix}-before35.tsv y build/pal-before-batch35.tsv. Comandos utilizados con rg en PATH. Para otra compilación preservar primero los dos ejecutables actuales. No repetir la instalación sin nueva autorización.
+
+    if(Get-Process *coretest*,ninja,clang*,cl,msbuild,cmake -ErrorAction Ignore){throw 'ocupado'}
+    cmd.exe /d /c 'call "%ProgramFiles%\Microsoft Visual Studio\2022\Community\VC\Auxiliary\Build\vcvars64.bat" && cmake --build build --target pal_diff coretest card_test catalog_ops_test unaligned_test ipu_test graphics_test play_pal_preview' *> build/diff-batch35.log
+    & ~/AppData/Local/Python/bin/python.exe -B tools/AuditPal.py --diff --check --disc-strb --edges build/swarm-copy-0213bf74-2c25-4c6e-a992-e5539fa08e0e/trace.edges.tsv --heap-logs build/swarm-decomp0.log build/heap-f2d2cfeb-ba2e-4918-9f4e-a4a1a0dde6ac *> build/swarm-batch35.log
+    & ~/AppData/Local/Python/bin/python.exe -B tools/TestPalSifSubmission.py
+    & ~/AppData/Local/Python/bin/python.exe -B tools/RankPalDiff.py build/swarm-copy-0213bf74-2c25-4c6e-a992-e5539fa08e0e/trace.edges.tsv --before build/pal-before-batch35.tsv
+    & ~/AppData/Local/Python/bin/python.exe -B tools/ProfilePalPending.py
+    & ~/AppData/Local/Python/bin/python.exe -B tools/ProfilePalPending.py --prefixes
+
+Ver build/swarm-batch35.log, build/pal-sif-submission.tsv, build/profile35.log y build/prefix35.log. Próximo paso capturar el estado SIF previo a BIND con servicio observado, validar eeBuffer, sent, registro del manejador 5010f0, DMA y rearme. Investigar SID 80000001 sin asumir respuesta de servidor.
+
+## 30/12/2026 · Lote 34, CACHE y CreateSema
+
+Compilación privada 4/4. Auditoría 21/21 con tarjeta temporal, incluidos 168.064 cotejos MCSERV. 17.282/24.529 entradas enlazadas alcanzaron retorno (+203, de ellas 169 con prefijo previo y 34 sin comparar), 6.013 solo prefijo, 1.234 sin comparación. Cero diferencias en 90.510 vectores de retorno, 63.559 de primera llamada y 47.225 de segunda. Ninguna pérdida de retorno. Ocho saltos pendientes, sin prueba de campaña ni mando físico.
+
+Se añadieron semillas 34–39, alias RAM 20000000–21ffffff, comparación de TagLo y los 128 tags limpios, DXLTG, DXWBIN y DXIN. CACHE 24 solo si se descarta coincidencia de página, sin DMA concurrente. El presupuesto de referencia crece a 6.144 instrucciones al alcanzar CACHE indexada. Seis barridos y tres copias por alias verificados. SYSCALL 64 en Flow con IDs 3–31 ocupados y hasta 16 altas consecutivas, límites 1–255, atributo cero. Se cotejan ID, límite y contador. 30 casos directos y 9 exclusiones. Sin validar borrado y reutilización en esta matriz.
+
+Repetición de 757 casos históricos con misma semilla. 180 retornos nativos coincidentes de 55 entradas (122 vectores de creación y 58 de caché). 465 casos llegan a 4fe324. En el perfil actualizado 233 entradas de solo prefijo alcanzan allí SYSCALL 119. Verificar estado SIF y descriptores DMA antes de admitir esa ruta.
+
+ABI privada de 3.408 bytes. Conservar build/pal-before-batch34.tsv y build/pal-{pending,prefix}-before34.tsv. Comandos en pwsh con rg en PATH. Auditoría ejecutada con acceso a enlaces físicos de la tarjeta temporal.
+
+    if(Get-Process *coretest*,ninja,clang*,cl,msbuild,cmake -ErrorAction Ignore){throw 'ocupado'}
+    cmd.exe /d /c 'call "%ProgramFiles%\Microsoft Visual Studio\2022\Community\VC\Auxiliary\Build\vcvars64.bat" && cmake --build build --target pal_diff coretest card_test catalog_ops_test unaligned_test ipu_test graphics_test' *> build/diff-batch34.log
+    & ~/AppData/Local/Python/bin/python.exe -B tools/AuditPal.py --diff --check --disc-strb --edges build/swarm-copy-0213bf74-2c25-4c6e-a992-e5539fa08e0e/trace.edges.tsv --heap-logs build/swarm-decomp0.log build/heap-f2d2cfeb-ba2e-4918-9f4e-a4a1a0dde6ac *> build/swarm-batch34.log
+    & ~/AppData/Local/Python/bin/python.exe -B tools/TestPalCacheAliases.py
+    & ~/AppData/Local/Python/bin/python.exe -B tools/CheckPalThreadCohort.py --cache-create
+    & ~/AppData/Local/Python/bin/python.exe -B tools/RankPalDiff.py build/swarm-copy-0213bf74-2c25-4c6e-a992-e5539fa08e0e/trace.edges.tsv --before build/pal-before-batch34.tsv
+    & ~/AppData/Local/Python/bin/python.exe -B tools/ProfilePalPending.py
+    & ~/AppData/Local/Python/bin/python.exe -B tools/ProfilePalPending.py --prefixes
+
+Resultados en build/cohort34.log, pal-cache-create.tsv, profile34.log y prefix34.log. No ejecutar dos coretest simultáneos.
+
+## 30/12/2026 · Lote 33, sincronización y memoria capturada
+
+24.529 entradas generadas y enlazadas. 17.079 con retorno (+240, de ellas 227 con prefijo y 13 sin comparación previa), 6.164 solo prefijo y 1.286 sin evidencia. Sin pérdidas de retorno. Cero diferencias en 90.055 vectores de retorno, 63.500 de primera llamada y 47.154 de segunda. Hay 205 prefijos condicionales nuevos con receptor sintético, lectura de tabla y firma de instrucciones cotejada. No confirman destinos observados. Siguen 8 saltos pendientes.
+
+El comparador de Flow incluye 41, 50, 66, 68 y 69 además de 47. Prioridades sin cambio de hilo, un despertar pendiente y semáforos binarios sintéticos 4–31. Comprueba permisos y prioridades finales. Excluye esperas bloqueantes y contextos no modelados. No valida por sí mismo el contrato de PS2. Dos ventanas capturadas de 16 KiB en total, con corrección del desplazamiento de TOP. Repetición histórica de 1.335 entradas de prueba, 206 coincidencias en 121 funciones (94 de 479e98, 90 de 69, 11 de 68, 7 de 41 y 4 de 50). VIF1 admite relleno 0 < CL < WL solo con ROW o protección. Sin pruebas de campaña ni mando físico.
+
+Compilación privada 52/52 y reenlace incremental, CTest 4/4. Auditoría 19/20 en entorno restringido. card-check salió con 158 al crear un enlace físico. Repetición independiente fuera del entorno restringido correcta con 168.064 lecturas en build/card33-retest.log. No editar el resultado original de pal-audit.json.
+
+Formato de prueba de 2.760 bytes. Preservar pal-{prefix,pending}-before33.tsv y pal-before-batch33.tsv en build. Repetir compilación y CTest del lote 32 con logs diff-batch33.log, diff-batch33b.log y ctest33.log. Comandos desde la raíz con PATH de rg del lote 32.
+
+    & ~/AppData/Local/Python/bin/python.exe -B tools/AuditPal.py --diff --check --disc-strb --edges build/swarm-copy-0213bf74-2c25-4c6e-a992-e5539fa08e0e/trace.edges.tsv --heap-logs build/swarm-decomp0.log build/heap-f2d2cfeb-ba2e-4918-9f4e-a4a1a0dde6ac *> build/swarm-batch33.log;exit $LASTEXITCODE
+    & ~/AppData/Local/Python/bin/python.exe -B tools/CheckPalThreadCohort.py --kernel
+    & ~/AppData/Local/Python/bin/python.exe -B tools/RankPalDiff.py build/swarm-copy-0213bf74-2c25-4c6e-a992-e5539fa08e0e/trace.edges.tsv --before build/pal-before-batch33.tsv
+    & ~/AppData/Local/Python/bin/python.exe -B tools/ProfilePalPending.py
+    & ~/AppData/Local/Python/bin/python.exe -B tools/ProfilePalPending.py --prefixes
+    Push-Location build
+    .\card_test.exe *> card33-retest.log
+    Pop-Location
+
+Próximo paso. Revisar CACHE en 4fe7c4 (155 entradas de prefijo) y creación de semáforos en 4fdf64 (117). No ignorar efectos de caché. Los agentes agotaron cuota antes de entregar generate_siblings. La semilla 31 se implementó en DiffPal con firma y lecturas, sin exigir descriptor de miembro.
+
+## 30/12/2026 · Relevo de SYSCALL 47
+
+En pwsh 7 desde la raíz. Conservar build/pal-prefix-before32.tsv y build/pal-before-batch32.tsv. La auditoría usa la primera como regresión histórica obligatoria de 195 entradas. Compilación en diff-batch32.log y diff-batch32b.log. El enlazador avisó sobre DllMain de xinput.lib. Dos agentes alcanzaron su límite de uso en la revisión posterior. Las implementaciones ya estaban integradas. El segundo lote añade comparación explícita del hilo elegido y comprueba cambios de prioridad, sueño y despertar. Prevalece build/swarm-batch32b.log.
+
+    if(Get-Process *coretest*,ninja,clang*,cl,msbuild,cmake -ErrorAction Ignore){throw 'ocupado'}
+    cmd.exe /d /c 'call "%ProgramFiles%\Microsoft Visual Studio\2022\Community\VC\Auxiliary\Build\vcvars64.bat" && cmake --build build --target pal_diff coretest card_test catalog_ops_test unaligned_test ipu_test graphics_test'
+    ctest --test-dir build -R 'graphics_dma|ipu_setup|unaligned_memory|catalog_ops' --output-on-failure
+    $env:PATH="$HOME\AppData\Local\Programs\Microsoft VS Code\resources\app\node_modules\@vscode\ripgrep\bin;$env:PATH"
+    & ~/AppData/Local/Python/bin/python.exe -B tools/AuditPal.py --diff --check --disc-strb --edges build/swarm-copy-0213bf74-2c25-4c6e-a992-e5539fa08e0e/trace.edges.tsv --heap-logs build/swarm-decomp0.log build/heap-f2d2cfeb-ba2e-4918-9f4e-a4a1a0dde6ac *> build/swarm-batch32b.log
+    & ~/AppData/Local/Python/bin/python.exe -B tools/RankPalDiff.py build/swarm-copy-0213bf74-2c25-4c6e-a992-e5539fa08e0e/trace.edges.tsv --before build/pal-before-batch32.tsv
+    & ~/AppData/Local/Python/bin/python.exe -B tools/ProfilePalPending.py
+    & ~/AppData/Local/Python/bin/python.exe -B tools/ProfilePalPending.py --prefixes
+    & ~/AppData/Local/Python/bin/python.exe -B tools/CheckPalThreadCohort.py
+    & ~/AppData/Local/Python/bin/python.exe -B tools/TestPalThreadId.py
+    & ~/AppData/Local/Python/bin/python.exe -B tools/PalBudgetPaths.py build/pal-prefix-before32.tsv --native
+    & ~/AppData/Local/Python/bin/python.exe -B tools/DiffPal.py --pc 100290 --seed 12
+
+No ejecutar otra instancia de coretest durante los lotes de Flow. El formato privado pasó de 2.240 a 2.752 bytes. Para reproducir volcados anteriores usar su versión original. Los fallos nuevos con flow=true se reproducen con coretest.exe --pal-flow-diff y los argumentos de pal_diff, incluido skin-ram.bin. Los demás usan pal_diff.exe. En los perfiles, las semillas 12–15 tienen escenarios de planificación 1+semilla%3. No dar por ciertas otras respuestas de servicios.
+
+
+Auditoría 20/20. De 24.529 entradas generadas y enlazadas, 16.839 alcanzaron al menos un retorno comparado (+921, de ellas 847 con prefijo previo y 74 sin evidencia anterior). Quedan 6.184 solo con prefijo (1.221 primera llamada y 4.963 segunda) y 1.506 sin comparación (−153). Cero diferencias en 89.408 vectores de retorno, 63.258 de primera llamada y 47.013 de segunda. Las matrices se solapan. Servicios 1.056 sin diferencias, 168.064 lecturas MCSERV, 9/9 reubicadas y 8/586 saltos pendientes. Sin candidata ni certificación de campaña.
+
+Prueba adicional CheckPalThreadCohort fuera del 20/20. De 1.337 casos históricos de 617 entradas detenidos en 4fde54, con la misma semilla llegaron al retorno 215 casos de 110 entradas, todos coincidentes. La referencia excluyó 453 por límite, 320 por dominio de memoria, 320 por otra SYSCALL, 17 por 11.10.02 y 12 por JALR. Ver build/thread-cohort32.log y build/pal-thread-cohort.tsv. En toda la matriz de retornos, con otras semillas incluidas, 1.236 vectores de 456 entradas usaron el servicio.
+
+Siguiente lote. De los 320 casos que llegan a otro servicio, 113 paran en 4fddf4 (41), 84 en 4fde84 (50), 56 en 4fdfa4 (68) y 47 en 4fdfb4 (69). Verificar precondiciones y efectos sobre colas y semáforos antes de ampliar el comparador. Entre los prefijos, 153 entradas alcanzan 479e98 fuera de la captura y 142 llegan a 4fdfa4. Priorizar capturas válidas sin rellenar memoria desconocida.
+
+## 30/12/2026 · Relevo de retornos y MCSERV 12
+
+En PowerShell 7 desde la raíz. Conservar build/pal-before-batch31.tsv como línea base de 2.339 sin cobertura y 8.014 solo con prefijos. Consultar build/diff-batch31.log y build/swarm-batch31b.log. En el entorno restringido, CreateHardLinkW falló en la prueba de tarjeta con retorno 158. La ejecución con permisos para enlaces físicos pasó sin modificar la prueba. El enlazador avisó sobre DllMain de xinput.lib.
+
+    if(Get-Process *coretest*,ninja,clang*,cl,msbuild,cmake -ErrorAction Ignore){throw 'ocupado'}
+    cmd.exe /d /c 'call "%ProgramFiles%\Microsoft Visual Studio\2022\Community\VC\Auxiliary\Build\vcvars64.bat" && cmake --build build --target pal_diff coretest card_test catalog_ops_test unaligned_test ipu_test graphics_test'
+    ctest --test-dir build -R 'graphics_dma|ipu_setup|card_persistence' --output-on-failure
+    $env:PATH="$HOME\AppData\Local\Programs\Microsoft VS Code\resources\app\node_modules\@vscode\ripgrep\bin;$env:PATH"
+    & ~/AppData/Local/Python/bin/python.exe -B tools/AuditPal.py --diff --check --disc-strb --edges build/swarm-copy-0213bf74-2c25-4c6e-a992-e5539fa08e0e/trace.edges.tsv --heap-logs build/swarm-decomp0.log build/heap-f2d2cfeb-ba2e-4918-9f4e-a4a1a0dde6ac *> build/swarm-batch31b.log
+    & ~/AppData/Local/Python/bin/python.exe -B tools/RankPalDiff.py build/swarm-copy-0213bf74-2c25-4c6e-a992-e5539fa08e0e/trace.edges.tsv --before build/pal-before-batch31.tsv
+    & ~/AppData/Local/Python/bin/python.exe -B tools/ProfilePalPending.py
+    & ~/AppData/Local/Python/bin/python.exe -B tools/ProfilePalPending.py --prefixes
+
+El segundo perfil conserva las primeras exclusiones de retorno de las semillas 12–15 en pal-prefix-stops.tsv. El primero cubre entradas sin ninguna comparación en pal-pending-stops.tsv. Ambos se regeneran después de la auditoría. Cada entrada puede aparecer en varias categorías. Reproducir la semilla 18 solo con --calls --edges y la misma traza. Las semillas 19–23 son sintéticas. PalVirtualFixtures valida el prefijo, sin llamar al método virtual. MCSERV 12 no certifica el resto de la tarjeta ni la progresión.
+
+Auditoría final swarm-batch31b 18/18 y CTest seleccionadas 3/3. CORE 24.529 entradas generadas y enlazadas, 15.918 con retorno comparado, 6.952 solo con prefijos, 1.659 sin comparación. Las tres matrices suman 195.075 vectores sin discrepancias (85.683 al retorno, 62.951 hasta la primera llamada, 46.441 hasta la segunda). De 2.339 sin evidencia previa, 412 llegaron al retorno, 150 a la primera llamada y 118 a la segunda sin retorno. De 8.014 solo con prefijos, 1.330 llegaron al retorno. Ninguna pérdida de retorno anterior. Servicios 1.056 sin diferencias, 168.064 lecturas MCSERV, despacho reubicado 9/9. Siguen abiertos 8/586 JALR.
+
+Siguiente lote. De los 6.952 solo con prefijo, 617 se detienen en 4fde54 con alguna semilla 12–15. Ejemplo 100290 con semilla 12, paso 96. Contrastar SYSCALL 47 con el hilo realmente activo en Flow antes de admitirlo en el comparador. No asignar un ID constante. Revisar 507040 (195 entradas) y 462e5c (193) por presupuesto. De las 1.659 sin comparar, 1.337 tienen alguna dirección baja y 521 algún JALR sin receptor válido. No sumar estas categorías. El código de MCSERV 12 está integrado con límites explícitos. No repetir el análisis de la rama como ausente.
+
+## 29/12/2026 · Relevo de captura y scratchpad
+
+Resultado vigente en build/pal-audit.json y build/swarm-snapshot30e.log. Auditoría 18/18, CTest seleccionadas 3/3, servicios 1.056 sin diferencias y 168.064 lecturas MCSERV. Sin prueba de mando físico ni candidata.
+
+En pwsh 7, comandos de esta tanda. Compilación por objetivos en diff-snapshot30.log y recompilación privada final en diff-snapshot30e.log. Advertencia de enlace DllMain en xinput.lib. Primer AuditPal con --edges para las matrices falló por importación local de Path. Ya corregido. El perfil también cubre la exclusión previa al primer opcode por alias de retorno.
+
+    if(Get-Process *coretest*,ninja,clang*,cl,msbuild,cmake -ErrorAction Ignore){throw 'ocupado'}
+    cmd.exe /d /c 'call "%ProgramFiles%\Microsoft Visual Studio\2022\Community\VC\Auxiliary\Build\vcvars64.bat" && cmake --build build --target pal_diff coretest card_test catalog_ops_test unaligned_test ipu_test graphics_test'
+    ctest --test-dir build -R 'graphics_dma|ipu_setup|card_persistence' --output-on-failure
+    $env:PATH="$HOME\AppData\Local\Programs\Microsoft VS Code\resources\app\node_modules\@vscode\ripgrep\bin;$env:PATH"
+    & ~/AppData/Local/Python/bin/python.exe -B tools/AuditPal.py --diff --check --disc-strb --edges build/swarm-copy-0213bf74-2c25-4c6e-a992-e5539fa08e0e/trace.edges.tsv --heap-logs build/swarm-decomp0.log build/heap-f2d2cfeb-ba2e-4918-9f4e-a4a1a0dde6ac *> build/swarm-snapshot30e.log
+    & ~/AppData/Local/Python/bin/python.exe -B tools/RankPalDiff.py build/swarm-copy-0213bf74-2c25-4c6e-a992-e5539fa08e0e/trace.edges.tsv
+    & ~/AppData/Local/Python/bin/python.exe -B tools/ProfilePalPending.py
+    & ~/AppData/Local/Python/bin/python.exe -B tools/DiffPal.py --pc 367e10 --calls --seed 17 --edges build/swarm-copy-0213bf74-2c25-4c6e-a992-e5539fa08e0e/trace.edges.tsv
+
+Los casos de proceso con snapshot=true requieren añadir skin-ram.bin como quinto argumento del ejecutable privado tras core-local.bin. Los prefijos admiten JAL y JALR con entrada CORE identificada. La semilla 16 elige el primer receptor candidato por tabla y se registra en receivers. La 17 requiere --calls y --edges. El perfil pal-pending-stops.tsv muestra la primera exclusión por semilla 12–15 y entrada, con categorías solapadas. Conservar build/pal-diff-before-snapshot30.tsv como base.
+
+De las 5.761 entradas antes sin comparación, 2.516 llegaron al retorno, 516 solo hasta la segunda llamada y 390 solo hasta la primera. Quedan 2.339. Ninguna entrada perdió su retorno ni toda su cobertura. En total, 14.176 entradas con retorno (73.761 vectores), 16.445 con primera llamada (58.504) y 12.080 con segunda (40.981). Cero diferencias en los tres lotes. Tras descontar solapamientos, 8.014 solo con prefijos. De 2.098 destinos JALR observados e indexados quedan 123 sin comparación. Permanecen 8/586 saltos sin destino concreto.
+
+Próximo paso. En 43d798 revisar el objeto de +10 y la carga 43d7a4, en 42d250 la llamada de 42d274. Hay 1.748 entradas con alguna dirección baja, 633 fuera de la captura cargada y 591 con JALR sin resolver en alguna semilla. No admitir punteros nulos como memoria válida. El constructor 3836f0 llama a 34fb20. En 34fb58 y 34fb78 consta 43b660. Con la tabla 5dabd0 y cadena 5a81d0 el ensayo condicional se detiene en 462f34. Falta un contexto real antes de continuar esa cadena. Para MCSERV 12 investigar cambio de directorio por puerto y ranura según MCMAN 1f00 y 9d88. Conservar barra inicial y verificar rutas relativas, salida DMA y fallo antes de activar el selector.
+
+## 29/12/2026 · Relevo de llamadas y STRB
+
+Resultado final confirmado en pal-audit.json y swarm-multijal29d-audit.log. Pasaron 16/16 comprobaciones y 5/5 CTest seleccionadas. No se probó mando físico ni se preparó candidata.
+
+En PowerShell 7, comprobar procesos antes de cada compilación. Los objetivos se compilaron por grupos. Para repetirlos juntos con cambios de fuentes usar
+
+    if(Get-Process *coretest*,ninja,clang*,cl,msbuild,cmake -ErrorAction Ignore){throw 'ocupado'}
+    cmd.exe /d /c 'call "%ProgramFiles%\Microsoft Visual Studio\2022\Community\VC\Auxiliary\Build\vcvars64.bat" && cmake --build build --target pal_diff coretest card_test catalog_ops_test unaligned_test ipu_test graphics_test'
+    ctest --test-dir build -R 'unaligned_memory|card_persistence|catalog_ops|graphics_dma|ipu_setup' --output-on-failure
+    & ~/AppData/Local/Python/bin/python.exe -B tools/CheckPalActionContexts.py
+    & ~/AppData/Local/Python/bin/python.exe -B tools/DiffPal.py --pc 4457f0 --calls 4
+    $env:PATH="$HOME\AppData\Local\Programs\Microsoft VS Code\resources\app\node_modules\@vscode\ripgrep\bin;$env:PATH"
+    & ~/AppData/Local/Python/bin/python.exe -B tools/AuditPal.py --diff --check --disc-strb --edges build/swarm-copy-0213bf74-2c25-4c6e-a992-e5539fa08e0e/trace.edges.tsv --heap-logs build/swarm-decomp0.log build/heap-f2d2cfeb-ba2e-4918-9f4e-a4a1a0dde6ac *> build/swarm-multijal29d-audit.log
+    & ~/AppData/Local/Python/bin/python.exe -B tools/RankPalDiff.py build/swarm-copy-0213bf74-2c25-4c6e-a992-e5539fa08e0e/trace.edges.tsv
+
+Logs en build/diff-multijal29.log, diff-vif29.log, diff-child29b.log y swarm-multijal29d-audit.log. El enlazador avisó sobre DllMain de xinput.lib. No ejecutar el objetivo de escritorio. Las tres matrices se regeneran en paralelo con --diff. Para reproducir errores de proceso de pal_diff usar desde build el binario privado con argumentos pal-repro-<hash>.bin, salida nueva, listado nuevo y core-local.bin. Para diferencias de estado usar --pc y --seed con el mismo --calls N del lote afectado.
+
+CORE conserva 24.529/24.529 entradas identificadas, con definición generada y símbolo enlazado en pal_diff. Se compararon 8.886 al retorno (61.069 vectores), 14.191 hasta la primera JAL (51.937) y 9.257 hasta la segunda (32.583), sin discrepancias. Las cohortes se solapan. Contando cada entrada una vez hay 8.886 con retorno, 9.882 solo con prefijos y 5.761 sin comparación. Las rutas acotadas no certifican funciones completas. Siguen abiertos 8/586 JALR, cinco desconocidos y tres excepcionales.
+
+En 4457f0 llegaron dos vectores a la cuarta llamada sin diferencias y dos salieron del dominio de memoria. La semilla 0 alcanza 4fde50, antes de SYSCALL 47 en 4fde54. No simular GetThreadId sin un hilo válido. El siguiente paso es comprobar el contrato de hilo activo y reproducir 383800 y 367e10 con objetos capturados. El ranking build/pal-diff-next.tsv separa los dos prefijos. En la matriz de retorno quedaron 119.933 exclusiones de memoria, 33.860 por presupuesto y 5.704 por MMI 1c.08. Desglosar por suboperación. En STRB, conservar el éxito del programa 16 del hijo en el frame 39. Ver build/pal-action-contexts29.tsv antes de trabajar en las siete secuencias raíz pendientes.
+
+## 29/12/2026 · Última verificación con datos CORE
+
+Auditoría final 10/10, 1.056 comparaciones de servicios sin discrepancias y 168.064 lecturas MCSERV. La compilación de pal_diff exige ahora pasar core-local.bin como cuarto argumento del ejecutable privado. Los scripts ya lo hacen.
+
+En PowerShell 7, mantener el PATH de rg de abajo. Antes de compilar comprobar que no haya coretest, ninja, clang, cl, msbuild o cmake activos. Usar el comando vcvars64 de abajo solo si cambian fuentes. Build por objetivos correcta en diff-div18.log, diff-fp18.log y diff-data18.log. Para un cambio solo del comparador C++ basta --target pal_diff. Las últimas pruebas usaron la copia nueva de Test-PalTransfers.ps1.
+
+    & ~/AppData/Local/Python/bin/python.exe -B tools/DiffPal.py --pc 47b790
+    & ~/AppData/Local/Python/bin/python.exe -B tools/TestPalFpHigh.py
+    & ~/AppData/Local/Python/bin/python.exe -B tools/DiffPal.py --calls
+    & ~/AppData/Local/Python/bin/python.exe -B tools/AuditPal.py --diff --check --disc-strb --edges build/swarm-copy-0213bf74-2c25-4c6e-a992-e5539fa08e0e/trace.edges.tsv --heap-logs build/swarm-decomp0.log build/heap-f2d2cfeb-ba2e-4918-9f4e-a4a1a0dde6ac > build/swarm-diff-data18-audit.log
+    & ~/AppData/Local/Python/bin/python.exe -B tools/RankPalDiff.py build/swarm-copy-0213bf74-2c25-4c6e-a992-e5539fa08e0e/trace.edges.tsv
+
+55.303 vectores al retorno, 49.478 hasta JAL, cero diferencias. 8.118 entradas con retorno, 10.011 solo con prefijo y 6.400 sin ambos. Nuevo orden de trabajo en build/pal-diff-next.tsv. De 2.098 destinos JALR del inventario vistos en esta traza, 295 con retorno, 1.407 solo con prefijo y 396 sin comparación. La prioridad deriva de sitios distintos, no de frecuencia. 4457f0 recibe 192 sitios y encuentra opcode 10 hexadecimal (COP0). Seguir su llamada 452e80 y comparar estado CP0 antes de admitirla. 383800 y 367e10 reciben 119 y 47 sitios y requieren objetos fuera del dominio. Preparar fixtures con memoria real comprobando precondiciones, sin inventar datos del sistema. Para prefijos añadir --calls al reproducir por --pc y --seed.
+
+MCSERV 18 ya tiene rama para directorios persistidos. Quedan raíz TMC1 sin longitud histórica, ficheros y siete selectores. No ejecutar 16/17 sobre partidas, ambos son destructivos. Mantener el rechazo explícito mientras falte soporte de estado sin formato. Siguen abiertos los 8 JALR y la compatibilidad completa.
+
+## 29/12/2026 · Relevo diferencial
+
+PowerShell 7 en raíz. Primer AuditPalRoutes falló por falta de rg en PATH. Añadir solo en la sesión. Comprobar procesos antes de compilar y no lanzar el destino general de escritorio.
+
+    $env:PATH="$HOME\AppData\Local\Programs\Microsoft VS Code\resources\app\node_modules\@vscode\ripgrep\bin;$env:PATH"
+    if(Get-Process *coretest*,ninja,clang*,cl,msbuild,cmake -ErrorAction Ignore){throw 'ocupado'}
+    cmd.exe /d /c 'call "%ProgramFiles%\Microsoft Visual Studio\2022\Community\VC\Auxiliary\Build\vcvars64.bat" && cmake --build build --target pal_diff coretest card_test catalog_ops_test'
+    ctest --test-dir build -R "card_persistence|catalog_ops" --output-on-failure
+    pwsh -NoProfile -File tools/Test-PalTransfers.ps1
+    & ~/AppData/Local/Python/bin/python.exe -B tools/AuditPal.py --diff --check --disc-strb --edges build/swarm-copy-47eac67b-be1e-4fb2-b517-36156cdac075/trace.edges.tsv --heap-logs build/swarm-decomp0.log build/heap-f2d2cfeb-ba2e-4918-9f4e-a4a1a0dde6ac > build/swarm-diff-audit.log
+    & ~/AppData/Local/Python/bin/python.exe -B tools/DiffPal.py --pc 1005b8 --seed 0
+    & ~/AppData/Local/Python/bin/python.exe -B tools/AuditPalMcserv.py
+
+Ejecución incremental por objetivos, 2/2 CTest, arranque ES 850 por guion, auditoría 8/8. Tras la auditoría se amplió y ejecutó por separado AuditPalMcserv para producir pal-mcserv-clients.tsv. 5.017 entradas comparadas en 35.813 vectores sin diferencias. Consultar pal-diff-coverage.tsv para exclusiones por PC. Los casos con PC o semilla explícitos preservan el informe completo. No confundir 24.529 símbolos enlazados con equivalencia. Diagnóstico de primera diferencia al retorno, no paso a paso. Avisos de getenv y DllMain de xinput.lib.
+
+Prioridad siguiente, seguir 48b498 → 4e0af0 → 4e0bb0 (selector 18) → MCSERV ee4 → MCMAN export 23, verificar contrato con RAM centinela y tarjeta temporal antes de implementar. Investigar 16/17 sin formatear partidas, y 53 sin suponer que corresponde a 51. GetInfo d8c condiciona sus salidas a +c/+10/+14, el puente escribe tres campos siempre. En la nueva traza hay peticiones 0/0/1 y 1/1/1. No inventar los bytes indeterminados de la DMA. Ampliar el oráculo con un dominio de memoria mayor y FPU, VU y excepciones. Siguen pendientes los contextos STRB y el mando físico.
+
+Categoría 5 excepcional para 50d368, 5117d8 y 53ef68. Categoría 6 desconocida para 2cbf60, 32cac4, 337b10, 33c390 y 489138. Las hipótesis de lista de 337b10 no están demostradas globalmente. Véanse los antecedentes debajo.
+
+## Recursos STRB de la ISO y llamadas condicionales · 8 JALR pendientes
+
+Sin nuevos destinos positivos. Inventario de 586 sitios, 10 históricos y 568 con evidencia aislada o condicional. Quedan 8, tres con tablas candidatas. Sin conducción, cambios del ejecutable público ni escritura en partidas personales.
+
+- Integración central, tools/CheckPalDiscStrb.py y tests/pal_disc_strb_tests.inc. Firma STRB contrastada con REA en skin-ram.bin a 1a22e80. Se inspeccionaron 7.026 registros comprimidos con cabecera c5eef7ff al inicio de sector y la ISO en bruto. 62 recursos comprimidos y 5 directos que cumplen el formato (tabla a +208 y base cero). 67 apariciones, 47 contenidos distintos por igualdad de bytes. Copia local privada ignorada build/pal-disc-strb-local.bin, nunca distribuir. No cubre otros formatos ni contenedores anidados.
+- La rutina original 32b230 retornó con pila restaurada en los 67 casos. 1.658 descriptores, 151 botones, 564 referencias de estado válidas sin acciones. Punteros, tamaños y bytes de 1.459 entradas de programa comprobados tras reubicar (93 secuencias distintas, 137 entradas de acción raíz contando repeticiones). No implica haber ejecutado todos los programas. No se asignó ningún destino a 33c390.
+- Agente list_guard, tools/CheckPalListAlias.py. 337aec evita 337b10 con pila alineada, nodo válido, lista íntegra y temporal intacto. 779 muestras, 233 pares distintos, residuos 0 y 8 módulo 16. Agente callback, tools/CheckPalCallbackWrites.py. 21 palabras borradas, cuatro registros en +50, siete campos de +54 nulos por captura para 489138. Los dos llamadores directos de 2cbf60 pasan cero. No se descartan alias calculados.
+- Agente card_next, src/runtime/pal_card.hpp y tests/card.cpp. Al montar se exige un solo bit de tipo 10 o 20 hexadecimal. Seis casos de corrupción de tipo en tarjeta temporal.
+- Antes de compilar comprobar Get-Process coretest,ninja,clang*,cl,msbuild -ErrorAction Ignore. Con vcvars64 ejecutar cmake --build build --target coretest card_test y ctest --test-dir build -R card_persistence --output-on-failure (1/1). Incremental posterior solo coretest. Logs swarm-disc8.log y swarm-strb8.log, avisos getenv y DllMain de xinput.lib. Arranque pwsh -NoProfile -File tools/Test-PalTransfers.ps1 sobre copia ES con hash conservado. Límite 850, 727 campos, 128 IRQ, 725 informes por guion y 16.892 pares, sin escritura en 124.
+
+    & ~/AppData/Local/Python/bin/python.exe -B tools/AuditPal.py --check --disc-strb --edges build/swarm-copy-00e8f9dc-1f4f-49a3-81ea-53665b6346ca/trace.edges.tsv --heap-logs build/swarm-decomp0.log build/heap-f2d2cfeb-ba2e-4918-9f4e-a4a1a0dde6ac > build/swarm-disc8-audit.log
+
+Auditoría 4/4, 1.056 comparaciones de servicios sin diferencias y 168.064 lecturas comparadas de MCSERV. Próximo paso identificar los llamadores y contextos reales de los programas distintos de los 33 ya ejecutados, seguir las escrituras a los handles antes de 32cac4 y 33c390 y comprobar alias de manejadores. No asumir que todas las acciones se pueden llamar con el contexto de skin-ram. No hay candidata completa.
+
+## Scripts STRB originales y validación de tarjeta · 8 JALR pendientes
+
+Auditoría integrada 4/4, 1.056 comparaciones de servicios sin diferencias y 168.064 lecturas comparadas de MCSERV. De 586 sitios, 10 históricos, 568 aislados o condicionales y 8 pendientes (3 con tablas candidatas). 1.356 observaciones aisladas de condiciones, incluidas repeticiones. Ninguna habilita esos ocho saltos. Sin conducir, modificar partidas personales, publicar ni sustituir el ejecutable público. Sin candidata completa.
+
+- Integración, tests/pal_root_script_tests.inc y tests/pal_caller_tests.inc. 33/33 entradas de acción de 1a7e490 y 1a7e780 (17 y 16) sobre copias independientes de skin-ram.bin con handle vacío. El primer supuesto de frame cero falló al estar la raíz capturada en 52. Se usa el frame de cada entrada de la tabla original, sin asumir continuidad temporal. Ejecución desde 32ca1c pasando por 511758, 337328, 338fb0 y 339048. Verificados código y longitud, retorno a 339010 con pila restaurada, publicación en el handle, bytes intactos y llegada a 32cd58 con enlace 32caf8.
+- tools/AuditPal.py rechazó inicialmente los destinos adicionales de 337a70 y 338150 y luego 33895c. Confirmados en RAM los métodos de tabla +34 (3376f0, 33c8b8), +44 (330c98, 3381d0) y callback 27bc20 en 1a7e7b0. Ahora exige los conjuntos completos, las 33 acciones distintas y los tres pases de hijos. Son cinco destinos nuevos en sitios ya contabilizados.
+- Agente child_scripts, tests/pal_child_script_tests.inc y tools/CheckPalButtons.py. Cinco creaciones anidadas por captura, 15/15 verificadas hasta retornar al creador. La segunda captura fallaba por reutilización del heap. Se recarga la imagen antes de cada serie. 6 recursos STRB contando repeticiones, 24 botones, 90 referencias válidas y ninguna con acciones. Solo se encontraron las tres imágenes compatibles en build.
+- Agente guard_scripts, tools/CheckPalGuardSources.py. Comprobados CORE, referencias directas, literales, pares LUI acotados, cinco tablas con 28 selectores nulos y nueve posiciones vacías en tres capturas. No descarta alias calculados. Ambos análisis se ejecutan con --check --edges.
+- Agente card_scripts, src/runtime/pal_card.hpp y tests/card.cpp 140–143. Montaje comprueba clave, nombre y terminador antes de aceptar una tarjeta. Se conserva relleno tras NUL. Pruebas sobre tarjeta temporal.
+
+Comprobar Get-Process coretest,ninja,clang*,cl,msbuild -ErrorAction Ignore. Con vcvars64 ejecutar cmake --build build --target coretest card_test y ctest --test-dir build -R card_persistence --output-on-failure (1/1). Incremental posterior solo coretest, aviso de enlace DllMain de xinput.lib. Desde build con TT_TRACE_TRANSFERS=1 ejecutar ./coretest.exe --pal-caller. Logs swarm-script8.log y swarm-script8-check.log. Desde raíz pwsh -NoProfile -File tools/Test-PalTransfers.ps1 con copia ES, límite 850, 727 campos, 128 IRQ, 725 informes por guion, 16.892 pares, cero escrituras en slot 124 y hash de copia intacto.
+
+    & ~/AppData/Local/Python/bin/python.exe -B tools/AuditPal.py --check --edges build/swarm-copy-11fafa51-35f9-4060-a7d6-ceb9dbca25da/trace.edges.tsv --heap-logs build/swarm-decomp0.log build/heap-f2d2cfeb-ba2e-4918-9f4e-a4a1a0dde6ac > build/swarm-script8-audit.log
+
+Siguiente paso. Seguir escrituras indirectas al handle durante reentrada y buscar recursos STRB adicionales fuera de las tres RAM, sin fabricar callbacks ni receptores. Analizar posibles alias en registros y manejadores de asignación. Sigue pendiente demostrar progresión completa, mando físico y multijugador.
+
+## Condiciones instrumentadas, asignación real y respaldo transaccional · 8 JALR pendientes
+
+Sin nuevos destinos positivos. 586 sitios de partida, 10 históricos y 568 con evidencia aislada o condicional. Quedan ocho sin destino, tres con tablas candidatas. 495 observaciones de condiciones en pruebas aisladas (incluyen repeticiones), dos durante el arranque en español, ambas con argumento nulo para 2cbf60. No se ha demostrado que sean inalcanzables en todos los estados. Sin conducción, cambios de partidas personales ni modificación del ejecutable público.
+
+- Integración central, tests/flow.hpp y tools/AuditPal.py. TT_TRACE_TRANSFERS registra PAL guard con sitio, bloque, dirección de referencia y valor. pending_guard_counts separa los casos aislados del log asociado a --edges. Un fallo por falta de import de Path y otro por sobrescribir la traza de llamadas al leer las trazas de heap se corrigieron antes de la auditoría final. Las trazas antiguas sin instrumentar dan null. En tests/pal_ex10_tests.inc probé la segunda modalidad de 50d290 con puntero de reanudación, 28 por captura, 84 adicionales a las 336 comparaciones anteriores. Sigue sin haber selectores no nulos.
+- Agente handle8, tests/pal_link8_tests.inc. 32cac4 y 33c390 se evitan con descriptor sin scripts, ahora pasando por 511758 y 337328 completos hasta publicación. 337968 completo con heap de las capturas, dos inserciones por captura, sin alias entre nodo+8 y sp+60. La integración corrigió la expectativa del iterador devuelto en 337af0 tras comprobar la carga de sp+0 en 337ae0. Es el centinela anterior en lista vacía. Sigue pendiente analizar la reentrada con scripts.
+- Agente handlers8, tests/pal_reg8_tests.inc. Reubicación de 39 grupos y 84 descriptores por captura con los dos llamadores de 2cbf60. Tres registros de callbacks y comprobación con 46 objetos por captura, 488eec usa +50+12*n, distinto de +54+12*n en 489138. Los agentes agotaron cuota tras entregar estos archivos. Compilación y pruebas centralizadas.
+- Agente card8, src/runtime/pal_card.hpp y tests/card.cpp 134–139. Copia a .bak.new y sustitución del respaldo tras copia completa. Fallos durante preparación y reemplazo mediante bloqueo de archivos sobre copia privada, comprobación del respaldo y reintento.
+
+Comprobar Get-Process coretest,ninja,clang*,cl,msbuild -ErrorAction Ignore. Con vcvars64 ejecutar cmake --build build --target coretest card_test. ctest --test-dir build -R card_persistence --output-on-failure pasó 1/1. Incrementales posteriores solo coretest, aviso lld-link sobre DllMain de xinput.lib. Desde build con TT_TRACE_TRANSFERS=1 ejecutar ./coretest.exe --pal-caller. Logs swarm-g8.log y swarm-g8-check.log. Desde raíz pwsh -NoProfile -File tools/Test-PalTransfers.ps1 con copia ES, límite 850, 727 campos, 128 IRQ, 725 informes por guion, 16892 pares, ninguna escritura al slot 124 y hash de copia intacto.
+
+    & ~/AppData/Local/Python/bin/python.exe -B tools/AuditPal.py --check --edges build/swarm-copy-604b4e7b-ce42-46db-8489-99ebdbc53ff6/trace.edges.tsv --heap-logs build/swarm-decomp0.log build/heap-f2d2cfeb-ba2e-4918-9f4e-a4a1a0dde6ac > build/swarm-g8-audit.log
+
+Resultado 4/4, 1056 comparaciones de servicios sin diferencias y 168064 lecturas MCSERV. Próximo paso, recuperar descriptores con acciones desde las capturas y trazar reentradas en 337328. Verificar alias calculados de los registros y escrituras en 5a81b8/57c60c. Los ocho siguen en build/pal-indirect-remaining.tsv. Evitar recontar controles negativos como destinos.
+
+## Intérprete de expresiones y pruebas de condiciones · 8 JALR pendientes
+
+10 → 8, tres con tablas candidatas. 586 sitios de partida, 10 históricos y 568 con evidencia aislada o condicional. Dos nuevos sitios con destinos concretos. Auditoría 4/4. Sin conducción, cambios de partidas personales ni modificación del ejecutable público. No acredita compatibilidad completa.
+
+- Integración central, tests/pal_nested_tests.inc. La cabecera 9ec300 enlaza por +7c con el entorno que apunta de vuelta a ella y en +14 guarda un receptor con tabla 5bb1d8 en las tres capturas. Programa de prueba de un registro desde 2e5060, opcodes C0 y C1 de la tabla 5f6140. 2e4f04 → 266120 y 2e4f8c → 266090. Comprobados argumentos, avance y valores de pila con selectores 0 y 3. Se detiene después del segundo resultado. No hay evidencia de un archivo real con esa secuencia. tools/AuditPal.py comprueba trazas y añade pending_guard_observations a indirect_batch para distinguir condiciones verificadas de destinos concretos y avisar de nuevas aristas.
+- Agente exception10, tests/pal_ex10_tests.inc. 112 comparaciones por captura (336), cinco tablas, 28 intervalos sin selector en +12, sin llamada a 50d368. Los gestores 5a81b8 y 57c60c están vacíos ante 5117d8/53ef68. 511740 escribe el primero y aún no se ha demostrado una instalación. No poner callbacks ficticios.
+- Agente handle10, tests/pal_h10_tests.inc. 32cac4 y 33c390 reciben un handle vacío antes de 337328. Se verifica la continuación por separado si sigue vacío. El ensayo inicial se detenía en un delay slot 33c3bc y falló la lectura posterior. La integración añadió el segundo handle en +74 y ejecuta hasta retorno. 33c410..424 solo modifica +8 del enlace antiguo, +4 permanece sobre sí mismo. Falta seguir el constructor con sus scripts y reentrada. 337b10 requiere igualdad entre sp+60 y nodo+8 tras enlazar, incompatible con una reserva separada de la pila en el camino probado.
+- Agente card10, src/runtime/pal_card.hpp y tests/card.cpp 130–133. Rechazo de directorios con datos y entradas con padre inexistente o no directorio antes de actualizar la copia de seguridad. Pruebas sobre imagen privada con dos inversiones independientes de bit de tipo, respaldo y restauración en la misma instancia.
+
+Comprobar Get-Process coretest,ninja,clang*,cl,msbuild -ErrorAction Ignore. Con vcvars64 ejecutar cmake --build build --target coretest card_test. ctest --test-dir build -R card_persistence --output-on-failure pasó 1/1. Incrementales posteriores solo coretest, aviso lld-link sobre DllMain de xinput.lib. Desde build con TT_TRACE_TRANSFERS=1 ejecutar ./coretest.exe --pal-caller. Logs swarm-g10.log y swarm-g10-check.log. Desde raíz pwsh -NoProfile -File tools/Test-PalTransfers.ps1 con copia ES, límite 850, 727 campos, 128 IRQ, 725 informes por guion, 16892 pares, ninguna escritura al slot 124 y hash de copia intacto.
+
+    & ~/AppData/Local/Python/bin/python.exe -B tools/AuditPal.py --check --edges build/swarm-copy-9a985490-47f2-4839-afce-b4df024e67f4/trace.edges.tsv --heap-logs build/swarm-decomp0.log build/heap-f2d2cfeb-ba2e-4918-9f4e-a4a1a0dde6ac > build/swarm-g10-audit.log
+
+Resultado 4/4, 1056 comparaciones de servicios sin diferencias y 168064 lecturas MCSERV. Próximo paso en build/pal-indirect-remaining.tsv. Ocho casos abiertos. Para 489138 los stores de 488b30 y 488b38 van a +5c y +68, no a las posiciones leídas +54 y +60. Investigar registros indexados. Para 2cbf60 los dos llamadores directos pasan cero. Buscar otras entradas. Mantener los seis casos restantes descritos arriba en seguimiento sin atribuirles destinos por hipótesis.
+
+## Registro de callbacks y condiciones de llamada · 10 JALR pendientes
+
+20 → 10, cinco con tablas candidatas. 586 sitios de partida, 10 históricos y 566 con evidencia aislada o condicional. Diez sitios nuevos y 12 pares de PC y destino. Los tres agentes agotaron cuota sin entregar cambios. Integración central en tests/pal_nested_tests.inc, tests/pal_tree35_tests.inc y tools/AuditPal.py. Sin cambios del runtime ni del escritorio, sin conducción ni acceso a partidas personales.
+
+- 2f3c38 y 2f3c60 desde registros 5814a8/5814c0, hasta entrada sin destruir recursos. 2bfb64 con constructor 2be518 y sufijo 2bfb44 (2bfb48 interior). 48ed34 con modos de salto de línea, hasta escritura sin enviar nada al host. 47e180 con sección privada y terminador. 338924 desde 1ec0c0 con un registro y nombre de prueba, retorno y marca 80. 33895c recupera por 32d430 los tres callbacks registrados por 32d410. Inicio corregido de 1ceafc a 1ceaf8 y análogos.
+- 431a50 y 431f20 → 44aa20 con valor real del árbol hermano de 35b5ec, clave del primer nodo. Búsqueda sin caché desde 447cf8 por tramos, sin bloqueo ni actualización de caché. Corregido enlace de 447d80 a 447d88, parar allí antes de destruir temporales sin caché. 431f44 → 451fc0 con constructor 451b58 y cadena vacía. Esto solo acredita los consumidores para esa entrada, no la clave del fichero ni todos los tipos posibles.
+- Pruebas negativas en las tres capturas, sin descontar sitios. 2cbf60 recibe callback nulo en 2cb878 y 2cc694 y se comprueba una iteración. 489138 recorre siete entradas nulas desde 59b150+54. 337b10 no se alcanza con nodo privado válido, 337aec bifurca a 337b20. No se declaran inalcanzables para otros estados.
+
+Comprobar Get-Process coretest,ninja,clang*,cl,msbuild -ErrorAction Ignore. Con vcvars64 ejecutar cmake --build build --target coretest. Aviso lld-link sobre DllMain de xinput.lib. Desde build con TT_TRACE_TRANSFERS=1 ejecutar ./coretest.exe --pal-caller. Logs swarm-g20.log y swarm-g20-check.log. Desde raíz con la traza histórica existente:
+
+    & ~/AppData/Local/Python/bin/python.exe -B tools/AuditPal.py --check --edges build/swarm-copy-4d397627-08a5-49ae-b421-27f492ddd488/trace.edges.tsv --heap-logs build/swarm-decomp0.log build/heap-f2d2cfeb-ba2e-4918-9f4e-a4a1a0dde6ac > build/swarm-g20-audit.log
+
+Resultado 4/4, 1056 comparaciones de servicios sin diferencias y 168064 lecturas MCSERV. Próximo paso en build/pal-indirect-remaining.tsv. 2e4f04 y 2e4f8c consumen a3 de 2e4750 desde +14 del objeto de 2e4fd8 o 2e5060. 32cac4 y 33c390 requieren puntero tras 337328. Investigar 50d368 y 5117d8 en manejo de excepciones. En 53ef68 seguir escrituras del global 57c60c y distinguir salida por syscall 4 de llamada con puntero no nulo. Revisar las tres condiciones negativas antes de atribuirles un destino.
+
+## Accesores, árboles y respaldo de tarjeta · 20 JALR pendientes
+
+35 → 20 pendientes, 13 con tablas candidatas. 586 sitios de partida, 10 históricos y 556 con evidencia aislada o condicional. 15 sitios y 23 pares origen/destino nuevos. Sin conducción ni cambios en ejecutable público o partidas. La validación no demuestra compatibilidad de campaña.
+
+- Integración central, tests/pal_nested_tests.inc, pal_caller_tests.inc y tools/AuditPal.py. 10e0e8/10e248/111634 y 108970 desde el global 5818d4, dos accesores hasta retorno. 2cfd3c tras validación de búfer aislada, tres lectores de cuatro objetos del registro, solo hasta entrada. 2cb6a4 con ambos receptores globales, se corrigió la expectativa de tamaño del ensayo para 57fdd8. 2c78a0 desde 10f96c por el primer elemento de la lista +60, campo +18, puntero +4 y tabla +241cc. Retornos 0 y 1 en 205770 y 2a10e0.
+- Agente obj35, tests/pal_obj35_tests.inc. 27c15c y 27c178 con tres constructores hasta retorno, 27e434 con dos variantes derivadas, 27a1e4 con selección y copia separadas y 255538 con proveedor nulo. Agente tree35, tests/pal_tree35_tests.inc. 35b5ec y 35b624 con árbol hermano +28 del mismo tipo en copia privada pues +24 está vacío. 54f8fc → 3bb848 sobre evento construido por 3c66a8, predicado 54ad28 positivo con listas y relación +60 suministradas. Se ejecuta al final de cada copia desechable por la referencia débil del evento.
+- Agente card35, src/runtime/pal_card.hpp y tests/card.cpp 126–129. Validar longitud de directorio antes de publicar y respaldar. Una imagen completa con 8195 entradas retenidas superaba mount y fallaba después en available. Rechazo, respaldo y restauración en directorio temporal verificados.
+
+Comprobar Get-Process coretest,ninja,clang*,cl,msbuild -ErrorAction Ignore. Con vcvars64 la primera compilación falló al invocar un pwsh inexistente en la regla de core.inc. Regenerar con cmake -S . -B build y compilar con cmake --build build --target coretest card_test. ctest --test-dir build -R card_persistence --output-on-failure pasó 1/1. Incrementales posteriores solo coretest, aviso lld-link sobre DllMain de xinput.lib. Desde build con TT_TRACE_TRANSFERS=1 ejecutar ./coretest.exe --pal-caller. Logs swarm-g35.log y swarm-g35-check.log. Desde raíz con la traza histórica existente:
+
+    & ~/AppData/Local/Python/bin/python.exe -B tools/AuditPal.py --check --edges build/swarm-copy-4d397627-08a5-49ae-b421-27f492ddd488/trace.edges.tsv --heap-logs build/swarm-decomp0.log build/heap-f2d2cfeb-ba2e-4918-9f4e-a4a1a0dde6ac > build/swarm-g35-audit.log
+
+Resultado 4/4, 1056 comparaciones de servicios sin diferencias y 168064 lecturas MCSERV. Próximo paso en build/pal-indirect-remaining.tsv. Rastrear s3 en 431a50 y 431f20 y el resultado en 431f44 desde 2fe818. Revisar referencias no directas a 2cbef8, los dos JAL conocidos pasan cero para 2cbf60. No forzar enlaces de 337b10 ni asumir que el handle de 32cac4 sigue poblado tras 32ca68.
+
+## Despacho de objetos y recuperación de tarjeta · 35 JALR pendientes
+
+60 → 35 pendientes, 25 con tablas candidatas. 586 sitios de partida, 10 históricos y 541 con evidencia aislada o condicional. 25 sitios y 27 pares origen/destino nuevos. Sin conducción, cambios de partidas ni sustitución del ejecutable público. No acredita campaña completa.
+
+- Agente family60, tests/pal_family60_tests.inc y pal_free_tests.inc integrados en pal_caller_tests.inc. 20 sitios. Constructores 1b9f08/1c0fd0, tramos de 1a48e8, receptores desde 57fd34, RTTI 511288 y elemento +4840, lista privada de libres con dos etiquetas y caso vacío, constructor 2789e0. La lectura inválida en machine.hpp:269 se corrigió en el ensayo 1a5168 siguiendo la carga del padre de 1a513c. El sitio 1e566c solo se ejecutó en skin-ram por requerir un segundo elemento. Varios tramos terminan en la entrada del método o empiezan tras bloqueos.
+- Integración central, tests/pal_nested_tests.inc, pal_family60_tests.inc y tools/AuditPal.py. 25d124/150 al retirar y reponer el receptor real de +e4c4. 310f50 con cuatro subobjetos de 8f3530. Inicio corregido de 3132c4 interior a 3132c0. 24f184 tras 31c118 índice 7 y vector unitario de prueba. 26b204 desde 26b1d0 hasta retorno con verificación de escritura y restauración en la copia.
+- Agente card60, src/runtime/pal_card.hpp y tests/card.cpp. Se publica la tarjeta solo después de validar la imagen completa y crear el respaldo. Antes una imagen truncada dejaba entradas parciales que impedían reintentar. Integración central añadió reconstrucción de la ruta desde el nombre base para evitar prefijos relativos repetidos y amplió la prueba 121–125. Solo archivos privados temporales. Sin cambios de formato.
+
+Verificar Get-Process coretest,ninja,clang*,cl,msbuild -ErrorAction Ignore. Con vcvars64 ejecutar cmake --build build --target coretest card_test. ctest --test-dir build -R card_persistence --output-on-failure pasó 1/1. Incrementales posteriores solo coretest, aviso lld-link sobre DllMain de xinput.lib. Desde build con TT_TRACE_TRANSFERS=1 ejecutar ./coretest.exe --pal-caller. Logs swarm-vec.log y swarm-vec-check.log. Desde raíz con la traza histórica anterior:
+
+    & ~/AppData/Local/Python/bin/python.exe -B tools/AuditPal.py --check --edges build/swarm-copy-4d397627-08a5-49ae-b421-27f492ddd488/trace.edges.tsv --heap-logs build/swarm-decomp0.log build/heap-f2d2cfeb-ba2e-4918-9f4e-a4a1a0dde6ac > build/swarm-vec-audit.log
+
+Resultado 4/4, 1056 comparaciones de servicios sin diferencias y 168064 lecturas MCSERV. Próximo paso en build/pal-indirect-remaining.tsv. 2cbf60 usa s2 tomado de a1 en 2cbef8. En 2cb878 y 2cc694 los dos JAL directos llevan a1 cero. Buscar referencias indirectas antes de clasificarlo. 32cac4 requiere que el constructor repueble el handle tras 32ca68, 337b10 requiere igualdad de enlaces tras 337ab0. No forzar esas ramas con tablas arbitrarias. Continúan 35b5ec/35b624 y 54f8fc.
+
+## Registro de serialización y flujo de 20 elementos · 60 JALR pendientes
+
+68 → 60, 48 con tablas candidatas. 586 sitios, 10 históricos y 516 con evidencia aislada o condicional. Ocho sitios nuevos y 23 pares de PC y destino en tests/pal_nested_tests.inc y tools/AuditPal.py. Sin modificar el runtime, las partidas ni el ejecutable público. No hubo conducción. Sin aportaciones paralelas confirmadas en este lote.
+
+- Registro 581080 en tres capturas, 2cfe58 con seis fábricas y cuatro objetos, dos resultados nulos. 2cfe98 y 2cfea8 comprueban la vuelta al registro y liberación. 19c61c hasta entrada de 2cfc80 con argumentos auxiliares. Cinco caminos desde retorno de reserva 196938/968/998/9c8/a10, bit 2 de +48 como entrada explícita para 1987f4. Tres variantes de 19c5c8 llaman a 19db58 o 19dbe0 y devuelven ReplayData o GhostData vía 2cfe38. No acredita la reproducción completa.
+- 31d334 y 31d428, receptor 8f3530. Los recorridos 31d2f0, 31d368, 31d3e0 y 31d368 se ejecutan hasta retorno. Se corrigió el ensayo que se detenía dos veces en la misma llamada y el cálculo de tamaño, pues 311570 suma 24 a 40. 18 × 40 + 2 × 64 = 848 bytes. Coinciden los 848 bytes serializados tras leer y volver a escribir en otro búfer en cada captura. Centinelas y cursores comprobados. Esto mide consistencia interna, falta referencia independiente PS2.
+
+Comprobar Get-Process coretest,ninja,clang*,cl,msbuild -ErrorAction Ignore. Con vcvars64 ejecutar cmake --build build --target coretest. Desde build con TT_TRACE_TRANSFERS=1 ejecutar ./coretest.exe --pal-caller. Logs swarm-ser.log y swarm-ser-check.log. Auditoría desde raíz con la traza histórica existente.
+
+    & ~/AppData/Local/Python/bin/python.exe -B tools/AuditPal.py --check --edges build/swarm-copy-4d397627-08a5-49ae-b421-27f492ddd488/trace.edges.tsv --heap-logs build/swarm-decomp0.log build/heap-f2d2cfeb-ba2e-4918-9f4e-a4a1a0dde6ac > build/swarm-ser-audit.log
+
+Resultado 4/4, 1056 comparaciones de servicios sin diferencias y 168064 lecturas MCSERV. Próximo paso en 310f50, rastrear argumentos de 3132d8, 3132f0, 313308 y 31331c hasta demostrar si usan esas tablas. No asumir el receptor por la posición +20. Siguen abiertos 35b5ec, 35b624 y 54f8fc.
+
+## Despacho de colecciones, mensajes y objetos · 68 JALR pendientes
+
+110 → 68 pendientes, 55 con hipótesis de tabla. De 586 hay 10 históricos y 508 con evidencia aislada o condicional. Se añadieron 42 sitios y 48 pares origen/destino. AuditPal exige los destinos y marcas de prueba en tres capturas. Cambios en pruebas y auditoría, sin cambios de ejecución del juego ni del escritorio público. Sin conducción.
+
+- Integración central, 30 sitios. tests/pal_nested_tests.inc y pal_callback_tests.inc. 18 llamadas de 3f6cxx a 3f7e94 con arrays anidados privados construidos mediante 436a70/436ef8 y elementos de 1ff7078 y 1ff70fc. Se corrigió el inicio interior 3f6c78 a 3f6c34. Falta demostrar el origen en archivos y la secuencia completa. Dos comparadores 53e634/658 hasta retorno, filtros 577670/6b8 sobre 12 entradas, cuatro sitios 39e350/418/598 y 39faf0 con tablas 5c7658 y 5a8b90, dos destinos de 50ffe8 con getters 512260/5155f8 y dos despachos 38f29c/364 desde constructor parcial. 54f8ac → 54abb8/54ad28 por stores 36f418/371764 y paso del par por 373f10 y 38e0c8. Lista privada de un nodo. Tramos de bloqueo y callbacks probados por separado o hasta su entrada.
+- Agente RPC, cinco llamadas 2f8b24..2f8ea0 → 53bd60 en pal_message_tests.inc. tests/card.cpp 119–120 comprueba escrituras DMA de 8191/8192/8193 y descriptor inválido tras un bloque. Agente de tarjeta, cuatro sitios 22a9c4/e0 y 22aa40/60 en pal_component_tests.inc. La ejecución detectó la predicción errónea 2a9de8. Se contrastaron CORE y RAM, tablas 5b7e48/5b7fa8, destinos 2a9be0/237960/237778/237980. Agente de kernel, tres sitios en pal_pool_tests.inc con pasos 0x70 y 0x260, corregida colisión con macro small de Windows.
+
+Antes de compilar comprobar Get-Process coretest,ninja,clang*,cl,msbuild -ErrorAction Ignore. Con vcvars64 ejecutar cmake --build build --target coretest card_test y ctest --test-dir build -R card_persistence --output-on-failure. Pasó. Último enlace incremental de coretest con aviso lld-link sobre DllMain importado de xinput.lib. Desde build con TT_TRACE_TRANSFERS=1 ejecutar ./coretest.exe --pal-caller. Logs swarm-nested-check.log y swarm-list-check.log. Desde raíz se reutilizó la traza anterior para el inventario histórico.
+
+    & ~/AppData/Local/Python/bin/python.exe -B tools/AuditPal.py --check --edges build/swarm-copy-4d397627-08a5-49ae-b421-27f492ddd488/trace.edges.tsv --heap-logs build/swarm-decomp0.log build/heap-f2d2cfeb-ba2e-4918-9f4e-a4a1a0dde6ac > build/swarm-list-audit.log
+
+Resultado 4/4, 1056 comparaciones de servicios sin diferencias y 168064 lecturas MCSERV. Próximo paso en build/pal-indirect-remaining.tsv. 54f8fc necesita predicado positivo y lista válida en +1c. Para 35b5ec y 35b624 rastrear el árbol de +24 desde 105e1c, nodo +14 y slots 4c/21c. No basta con tablas coincidentes. En 1a1c78 el fallo anterior de flow.hpp:1679 es una condición compuesta. Registrar r3, r4, current y workers.size() antes de atribuirlo a falta de hilo. 5117d8 y 53ef68 siguen sin puntero en las capturas.
+
+## Receptores enlazados y espacio de subdirectorios · 110 JALR pendientes
+
+125 → 110 pendientes, 94 con hipótesis de tabla. De 586 hay 10 históricos y 466 con evidencia aislada o condicional. tests/pal_backlink_tests.inc usa el global 57fd34, +84 y vuelta por +6c, tablas 5b8160 y 5bc600. Doce sitios con receptores de RAM y entradas auxiliares. Se corrigió la condición de MOVZ del ensayo 106b84. Tres sitios adicionales 1a157c/1a1e84/1a1edc con almacenamiento privado y fragmentos 1a1ccc, 1d17cc y 1a1cd8. AuditPal exige conjuntos de destinos y tres capturas. No se acredita el constructor completo. En build/swarm-pair2-check.log, al ejecutar 1a1c78 con sesión aislada falló la comprobación de hilo de WakeupThread en tests/flow.hpp:1679. Se mantiene la comprobación. Reintentar desde una sesión inicializada con workers y heap reales.
+
+MCMAN 9344. pal_card.hpp cobra un clúster por cada dos entradas de subdirectorio, incluidos . y .., reserva crecimiento antes de crear y conserva capacidad al borrar y recargar. Pruebas 114–118. Sigue pendiente la raíz, sin longitud persistente en el formato actual. No modificar las tarjetas antiguas para añadirla. El agente de RPC añadió prueba 113 de prefijo de cinco bytes sin cuerpo DMA. El agente de tarjeta contrastó la reserva con MCMAN. Implementación e integración central.
+
+Previamente verificar Get-Process coretest,ninja,clang*,cl,msbuild -ErrorAction Ignore. Con vcvars64, cmake --build build --target coretest card_test. ctest --test-dir build -R card_persistence --output-on-failure pasó. pwsh -NoProfile -File tools/Test-PalTransfers.ps1 con copia ES, límite 850, 727 campos, 128 IRQ, 725 informes por guion, 16892 pares, ninguna escritura al slot 124 y hash de copia intacto. Auditoría 4/4, 1056 comparaciones sin diferencias y 168064 lecturas.
+
+```powershell
+& ~/AppData/Local/Python/bin/python.exe -B tools/AuditPal.py --check --edges build/swarm-copy-4d397627-08a5-49ae-b421-27f492ddd488/trace.edges.tsv --heap-logs build/swarm-decomp0.log build/heap-f2d2cfeb-ba2e-4918-9f4e-a4a1a0dde6ac > build/swarm-pair3-audit.log
+```
+
+Sin jugar ni actualizar ejecutables de escritorio. Los SHA-256 de raíz y PAL-Preview siguen iguales. Próximo lote 27a1e4 y cadena de fábrica desde 27a1a8 por 258e90, contrastar sesión de hilos en lugar de ampliar supuestos. No hay candidata completa.
+
+## Despachos y ciclo de mapa SCES · 125 JALR pendientes
+
+127 → 125, 106 con hipótesis de tabla. En tres RAM, 1a198c y 1a1eac despachan a 2742e8 con propietario de 274248 y enlaces auxiliares. Solo sufijos aislados, sin ejecutar liberación ni acreditar su procedencia en juego. MCSERV 5 prueba cabecera para lectura vacía y error con destino desalineado. SCES 102c588 prueba alta, sustitución y retirada doble de entrada 31. Primer esperado e003c000 erróneo, CORE 5a7cd8 confirma e0010000 + (30 << 13) = e004c000. Pendiente reloj Random.
+
+Con vcvars64 y comprobación previa de procesos, cmake --build build --target coretest card_test. CTest pal_services y card_persistence correctos. Auditoría 4/4, 168064 lecturas.
+& ~/AppData/Local/Python/bin/python.exe -B tools/AuditPal.py --check --edges build/swarm-copy-f20f06a7-6e05-4546-9ad3-aa2619ac5a14/trace.edges.tsv --heap-logs build/swarm-decomp0.log build/heap-f2d2cfeb-ba2e-4918-9f4e-a4a1a0dde6ac > build/swarm-wired3-audit.log
+
+Solo pruebas y auditoría, sin cambios de ejecutable de escritorio. Próximo paso verificar contabilidad de clústeres al crecer directorios frente a MCMAN 9344, y enlaces desde 25955c a 27519c/275234/27527c. Sin jugar.
+
+## Menús verificados en PAL-Preview · 127 JALR pendientes
+
+Prueba más reciente del ejecutable de escritorio aislado. Usar PROBAR-PAL-LOCAL.cmd para la sesión manual. Solo para pruebas automáticas copiar el EXE de build/PAL-Preview a una carpeta nueva. Esta ejecución está en build/desktop-preview-menu-d986bfe5-74be-42b9-a92d-36bc5cfd8cde/PAL-Logs. Copia de build/PAL-test-first-save.ttmc como PAL-Logs/PAL-slot1.ttmc, con hash de la copia sin cambios al terminar. Variables TT_TEST_FLIPS=1931, TT_MENU_TAPS=680=2,740=4096,1520=4096,1660=4096,1800=4096, TT_RESUME_TEST=1, TT_LANGUAGE=es, TT_FIELD_LIST=675,900,1510,1650,1780,1930, TT_FIELD_PREFIX=career y TT_TRACE_CARD=1. Se ejecutó el EXE copiado con --career-test y la ruta absoluta de la ISO. Salida 0 hasta 1931, 1808 campos, 318 interrupciones y 1806 informes DS2U_D. En las capturas se comprobó el menú principal en español (675), la bienvenida del Modo Tourist Trophy (1510), las cuatro clases de Autoescuela (1780) y la ficha Novato Frenadas 1 (1930). Sin entrar en pista, sin errores de ejecución detectados en el registro. No se probó el mando físico ni se guardó progreso.
+
+ResolvePalIndirect.py detecta además tablas con destino a bloques cortos terminados en JR RA que no figuran como inicios de función. El nuevo informe build/pal-indirect-leaves.tsv contiene hipótesis separadas. El SHA-256 de pal-indirect-resolution.tsv se mantuvo al regenerarlo. AuditPal cruza estos destinos con las aristas de llamadas aisladas. Coinciden 12 sitios antes ausentes de las hipótesis primarias, entre ellos 42c8a0 → 430d28. Los 12 ya estaban verificados y no se descuentan otra vez. Se mantienen los 127 sitios pendientes y las cuatro suites correctas. Comando de auditoría final tras comprobar que no hay coretest ni ninja activos.
+
+```powershell
+& ~/AppData/Local/Python/bin/python.exe -B tools/AuditPal.py --check --edges build/swarm-copy-f20f06a7-6e05-4546-9ad3-aa2619ac5a14/trace.edges.tsv --heap-logs build/swarm-decomp0.log build/heap-f2d2cfeb-ba2e-4918-9f4e-a4a1a0dde6ac > build/swarm-leaves-audit.log
+```
+
+Siguiente paso. Priorizar los 19 sitios sin hipótesis primaria y cruzar las tablas de métodos cortos con los constructores y tipos reales. No considerar válida una coincidencia de desplazamiento por sí sola.
+
+## Prueba de escritorio aislada · 127 JALR pendientes
+
+Último resultado local. 259 → 127 sitios sin destino concreto, incluidos 108 con hipótesis de tabla. En los 586 de referencia hay 10 con traza histórica y 449 con evidencia aislada o condicional. Las 24.529 entradas indexadas y estos resultados no certifican equivalencia completa. AuditPal terminó 4/4 con 1.056 comparaciones de servicios sin diferencias, 168.064 lecturas MCSERV, 2.344 transferencias y 527 secuencias de captura.
+
+pal_callback_tests.inc añadió cinco sitios sobre tres RAM. El constructor parcial 354628 instala 5c51a0 antes de entrar en 47b990 con enlace 354658. La primera llamada interna al mismo destino enlaza a 38dba4, de ahí que se compruebe el par PC y enlace. 38f138 verifica las modalidades 1, 2 y 3 con registros FPU y despachos en 38f250 y 38f318 a 3548f8. Para 2dcf28/48/68 se verifica el receptor +654 de 2dac00, la transmisión de argumentos desde 2daff0 y los tres sufijos por separado con índices 0–3. Destinos 2e8e18, 2e8e48 y 2e8e78. Se detiene antes de usar el descriptor sin poblar.
+
+CMake añade play_pal_preview con salida build/PAL-Preview/Tourist Trophy.exe (61.382.144 bytes, SHA-256 534955D5E234C17974FF97653A72094AB0A48658063D81A9744E3140A4F06D44). Comparte los objetos recompilados. EXE de raíz intacto, SHA-256 B992E53ED39FD3C4EBFEF0DF7B3F119E5A7B361ACB3BFFF077F59409F6FA2F47. No ejecutar el objetivo play_pal ni una compilación global que lo incluya. Usuario puede abrir PROBAR-PAL-LOCAL.cmd con ISO contigua o arrastrarla al CMD. En sesión manual crea build/PAL-Preview/PAL-Saves. Nunca copiar la tarjeta personal a esa carpeta para pruebas automáticas.
+
+```powershell
+Get-Process coretest,ninja,clang*,cl,msbuild,'Tourist Trophy' -ErrorAction Ignore
+# En entorno vcvars64
+cmake --build build --target play_pal_preview coretest card_test indirect_test indirect_fuzz keyboard_test
+ctest --test-dir build -R '^keyboard_input$' --output-on-failure
+& ~/AppData/Local/Python/bin/python.exe -B tools/AuditPal.py --check --edges build/swarm-copy-f20f06a7-6e05-4546-9ad3-aa2619ac5a14/trace.edges.tsv --heap-logs build/swarm-decomp0.log build/heap-f2d2cfeb-ba2e-4918-9f4e-a4a1a0dde6ac > build/swarm-preview-audit.log
+./PROBAR-PAL-LOCAL.cmd --check
+./PROBAR-PAL-LOCAL.cmd --mando
+& './build/PAL-Preview/Tourist Trophy.exe' --boot-test (Join-Path $PWD 'Tourist Trophy TRRS.iso') | Out-Null
+```
+
+Prueba de teclado 1/1. Launcher --check devolvió 0. --mando devolvió 3, Sin mando XInput. El primer CMD no propagaba ese código y se corrigió. Desktop --boot-test devolvió 0 hasta 420, 297 campos y 53 IRQ. Segunda prueba del mismo EXE en build/desktop-preview-98c3cb09-4888-433d-9ab3-91ee6be0899b con PAL-Logs/PAL-slot1.ttmc copiado de build/PAL-slot1-es.ttmc, variables TT_TEST_FLIPS=850, TT_MENU_TAPS=849=0, TT_RESUME_TEST=1, TT_LANGUAGE=es y TT_TRACE_CARD=1. Ejecutado --career-test con ruta absoluta de ISO. Salida 0, límite 850, 727 campos, 128 interrupciones, 725 informes DS2U_D por guion y hash de copia intacto. No se condujo, ni se probó manualmente la ventana. No es candidata completa. La build nueva queda local sin publicación.
+
+Siguiente lote. Revisar register y load:4 de build/pal-indirect-remaining.tsv, distinguir registros sin instalar de destinos aún desconocidos y buscar los constructores de los selectores de objetos 3f6cxx. No inferir rutas descartadas por las guardias. Mantener el ejecutable de prueba fuera de las pruebas automáticas que escriben tarjeta.
+
+## Transferencias, tarjeta y vectores SCES · 132 pendientes
+
+Lote local 259 → 171 → 161 → 147 → 132. Hay 127 sitios adicionales con al menos un destino concreto bajo condiciones comprobadas. Quedan 132 JALR en build/pal-indirect-remaining.tsv, 108 con hipótesis de tabla y 24 sin ellas. De los 586 sitios de referencia solo 10 tienen arista histórica en la traza empleada. Los otros 576 siguen sin esa evidencia. Las pruebas aisladas y los fragmentos condicionados no garantizan la ruta completa ni todos los destinos posibles. 24.529 entradas de función indexadas, 9/9 reubicadas con despacho, sin porcentaje de jugabilidad.
+
+- PalStackReceivers.py comprueba seis tablas de las familias 2bed10 y 4664a0. 37 sitios, 36 nuevos, 351 pruebas. PalBoundedTables.py cubre los seis JR de tabla restantes en 24bf7c, 2f335c, 31c134, 31c1fc, 4fcde4 y 4ffbc4. 224 entradas por captura, 672 transferencias y 1.083 pruebas de límites. En 17 llamadas ligadas a 31c118 se verifican 2.737 casos sobre 51/55/55 estructuras de 20 elementos. Las continuaciones en 251f4c y 2524f0 son parciales.
+- PalArrayPaths.py enlaza 436e98, 436d50 y 440810 para 12 sitios y 1.719 casos con valores capturados. Condicionado a la conservación del tipo tras 447cf8. GeneratePalIndirectTests.py añade 6 sitios con alias en registros y 180 pruebas paired totales. PalHeapTargets.py sigue argumentos de hasta dos llamadas directas, con 10 sitios nuevos, 89 en total y 527 secuencias de captura. Se prueban JAL, copias, carga de tabla, JALR y retardo, sin ejecutar cuerpos intermedios completos.
+- coretest --pal-caller comprueba las 19 claves del registro en ambos sentidos y la búsqueda fallida, dos inserciones y los despachos de liberación antes del borrado. 11 sitios nuevos en pal_registry_tests.inc. Otros 14 en pal_handle_tests.inc con lista doble de siete hijos de skin-ram.bin, búsqueda y sufijos independientes. 15 más en pal_callback_tests.inc con descriptores, intercambio de bytes, stdio y primer callback de cierre sin ejecutar el cierre. La ruta 42bdf8 llega a 430d28 y 42c9c8 en el mismo sitio 42c8a0. El primer destino faltaba en las hipótesis. AuditPal exige ambos y solo descuenta aristas validadas. Corregidos inicio intermedio 1cbbb8 entrando por 1cbb90, indirección del flujo enlazado y solapamiento del búfer de claves con el propietario.
+- Kernel. Dos alias SCES 1020a50 y 1020a60 de registro de vectores 13 y 14, coincidencia de 16 bytes con CORE y 14 casos de instalación, rechazo, retirada y EPC. Tarjeta. MCMAN 96d4–9734 aplica permisos al abrir directorios y mantiene longitud por ranuras tras borrados, con reversión y longitud privada oculta en GetDir. En tarjetas antiguas sin historial de huecos se parte de 2 más los hijos vivos. RPC. Las operaciones vacías MCSERV 5/6 sin prefijo evitan montaje, se conserva la respuesta de lectura de 192 bytes. Casos 100–108.
+
+Verificación incremental con vcvars64, comprobando procesos antes de compilar. Último arranque técnico ES aislado tras los cambios de runtime mediante pwsh -NoProfile -File tools/Test-PalTransfers.ps1 en build/swarm-copy-f20f06a7-6e05-4546-9ad3-aa2619ac5a14. Límite 850, 727 campos, 128 interrupciones, 725 informes DS2U_D por guion y 16.892 pares. Sin escritura al slot 124 y copia de tarjeta con el mismo hash. Los cambios posteriores afectan a herramientas y pruebas.
+
+```powershell
+Get-Process coretest,ninja,clang*,cl,msbuild -ErrorAction Ignore
+& ~/AppData/Local/Python/bin/python.exe -B tools/PalHeapTargets.py
+& ~/AppData/Local/Python/bin/python.exe -B tools/GeneratePalIndirectTests.py
+cmake --build build --target card_test coretest indirect_test indirect_fuzz
+ctest --test-dir build -R '^(pal_services|card_persistence)$' --output-on-failure
+& ~/AppData/Local/Python/bin/python.exe -B tools/AuditPal.py --check --edges build/swarm-copy-f20f06a7-6e05-4546-9ad3-aa2619ac5a14/trace.edges.tsv --heap-logs build/swarm-decomp0.log build/heap-f2d2cfeb-ba2e-4918-9f4e-a4a1a0dde6ac > build/swarm-callbacks-audit.log
+```
+
+CTest 2/2. Auditoría 4/4 con 1.056 comparaciones de servicios sin diferencias, 168.064 lecturas MCSERV, 2.344 pruebas de transferencia y 18.213 casos de tabla. Avisos de compilador y de enlace de xinput.lib, sin error de enlace. Consultar build/pal-audit.json y build/swarm-callbacks-audit.log.
+
+Próximos lotes. Seguir las cargas 2dcf28/48/68 y 38f250/318, y comprobar receptores anidados 3f6cxx–3f7exx. Las tres RAM no muestran arrays anidados válidos de la misma clase 5da308. No extrapolar los sufijos 5c/c a 32cac4, 33c390 o 337b10 sin comprobar las guardias. Siguen abiertos Random de TLBWR, excepciones fuera de los casos comprobados, SIF/IOP, VU y audio. Sin jugar, sin modificar la ISO, las partidas ni el ejecutable público. Sin candidata completa.
+
 ## Objetos en pila y tamaño por descriptor · 259 pendientes
 
 273 a 259 sin destino concreto, 209 con hipótesis de tabla, 576 sin transferencia histórica. GeneratePalIndirectTests.py sigue 6 llamadas y 14 sitios adicionales con 42 pruebas sobre tres capturas (162 paired). Fragmentos de constructores, JAL, guardias seleccionadas y sufijos JALR con datos auxiliares. No se ejecutan cuerpos completos.
@@ -963,3 +1816,6 @@ Actualiza este archivo tras cada avance con comando, evidencia, bloqueo y siguie
 **23/12/2026 · Publicación autorizada** — git push origin 8c78c8e:refs/heads/main confirmado con ls-remote. Fliptrace y documentación públicos. GitHub Actions 51427548759 pasó en Windows y Ubuntu. README de uso local en .tt-local/local-README.es.md. Port avanzado y datos privados sin publicar. Pendiente réplica externa. Próximo paso técnico local, comparar bloques 1149 y 1174.
 
 **26/12/2026 — Desarrollo local**. PowerShell 7, ./dev.ps1 setup (Release clang++ Ninja, 4,53 s), ./dev.ps1 test-fast (8/8 CTest en 0,98 s, excluye core_entry), ./dev.ps1 test (9/9 en 10,51 s), 11 controles sintéticos. Build incremental previo 5,70 s (unaligned_test), sin cambios 4,12 s con vcvars frente a 56–74 ms con consulta Ninja. ./dev.ps1 benchmark procesa menu-live-fixed.log histórico, 25 flips/s. ./dev.ps1 compare -Trace build/menu-live-times.log detecta pérdida histórica 10,17 % con pasos iguales, umbral configurable 5 %. Percentiles de medias por intervalo. package solo Fliptrace, ZIP local de cinco archivos verificado. Sin nueva medición del juego ni mando. Pendiente aislar diferencias visuales 1149/1174, capturar traza nueva y validar XInput físico.
+
+### Auditoría local de rendimiento · binarios gfx65 posteriores a la 64
+Comando desde raíz `python3.12 build/gfx65/audit_fps.py`. Cuatro capturas, cinco repeticiones útiles por modo. Medias de medianas de render y post HD 24,07 ms y Ultra 117,20 ms (82,30 en muestras). RGB y VRAM base correctos, sin comparar salida HD con Ultra. En stages.csv anterior Ultra 76,80 ms, muestras 52,29. En audit-gpu-ultra-*.log 644/669 envíos conjuntos de una sola posición contando calentamiento. RouteWork anterior por guion en ventanas 2440/2517/2600 Tsukuba 9,85 FPS y 2485/2562/2645 Fuji 9,37. Sin mando físico ni vuelta completa. Bloqueo de 20 ms incluso en render HD medio de esta sesión. Próximo paso medir HD y Ultra alternados en esas rutas, cronometrar teselas, sombreado y esperas por posición antes de agrupar envíos sin barrera global. Sin cambios de motor.

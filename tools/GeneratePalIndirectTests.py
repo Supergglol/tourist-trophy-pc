@@ -84,12 +84,10 @@ for r in fixtures:
 for r in graph+constructors+heap:
     need.update(sequence(r))
 for r in heap:
-    if not r['caller']:continue
-    c,m=(int(r[k],16) for k in ('caller','move'))
-    entry=(word(c)&0x3ffffff)*4
-    if m not in (c-4,c+4):raise ValueError(r)
-    need.update((c,entry+12))
-    if m<c:need.add(m)
+    r['hops']=[tuple(int(v,16) for v in h.split(',')) for h in r['path'].split()]
+    for c,m,src,save,arg,reg in r['hops']:
+        need.update((c,save))
+        need.update(range(m,c,4))
 # Formatter stores the callback argument in its own frame. One additional
 # caller forwards a dynamic a0, so these constants are not exhaustive.
 formats={}
@@ -225,6 +223,31 @@ stack_object(0x10f7bc,0x10fdc4,[(0x10fdfc,0x10fdec,0x9c),(0x10fe24,0x10fe10,0x54
 stack_object(0x1100b8,0x1103e8,[(0x110410,0x110400,0x9c)])
 stack_object(0x110a74,0x1110c8,[(0x1110f0,0x1110e0,0x9c),(0x111110,0x111100,0x9c)])
 stack_object(0x1114c8,0x111800,[(0x111828,0x111818,0x9c)])
+import PalStackReceivers
+import PalBoundedTables
+import PalArrayPaths
+array_paths=PalArrayPaths.collect(need)
+bounded=PalBoundedTables.collect(word,pending,image,need)
+receiver_paths=PalStackReceivers.collect(word,pending,need)
+# Ctor installation and transport through stack slots / saved registers.
+# Omitted helper calls must respect the ABI and preserve the table.
+def owner_paths(table,setup,cases):
+    for pc,offset,tail in cases:
+        if pc not in pending:continue
+        seq=setup+tail
+        paired[pc]=(table,100,0,offset,seq)
+        need.update(seq)
+manager=[0x1a1870,0x1a187c,0x1a1880,0x1d09f8,0x1d0a30,0x1d0a40,0x1d0a44,0x1a1888]
+handoff=[0x1a1924,0x1a1928,0x1d1298]
+owner_paths(0x5b48c0,manager,[
+    (0x1a19d4,12,[0x1a19b8,0x1a19bc,*range(0x1a19c4,0x1a19d8,4)]),
+    (0x1d12f4,20,handoff+list(range(0x1d12b0,0x1d12f8,4))),
+    (0x1d130c,36,handoff+list(range(0x1d12fc,0x1d1310,4))),
+    (0x1d1324,0x2d4,handoff+list(range(0x1d1314,0x1d1328,4)))])
+owner_paths(0x5b1318,[0x1a1b94,0x1a1b9c,0x1a1ba0,0x1a48f0,0x1a4930,0x1a4934,0x1a493c,0x1a1bb0],[
+    (0x1a1c40,12,[0x1a1c24,0x1a1c28,*range(0x1a1c30,0x1a1c44,4)])])
+owner_paths(0x5bbf68,[0x10f830,0x10f834,0x27075c,0x270780,0x270790,0x270794],[
+    (0x10fb50,0x34c,[0x10fb10,0x10fb14,*range(0x10fb40,0x10fb54,4)])])
 labels={}
 for unit in [*units,'core_catalog']:
     path=build/(unit+'.inc')
@@ -261,7 +284,7 @@ for r in sorted(fixtures+graph,key=lambda x:x['snapshot']):
     body=''.join('{\n'+labels[p]+'}\n' for p in sequence(r))
     if 'alloc' in r:
         reg=int(r['reg'],16)
-        if not 16<=reg<=23:raise ValueError(reg)
+        if not 16<=reg<=23 and not r['hops']:raise ValueError(reg)
         table=int(r['table'],16)
         if r.get('fork'):
             # Run both branches and their delay slots. The taken BNE lands
@@ -276,15 +299,18 @@ for r in sorted(fixtures+graph,key=lambda x:x['snapshot']):
                       f'require(s.lo[5]=={value+1});'+tail)
                 result.append(f'replay("{name}",{start}u,{pc}u,{dst}u,[](Machine& s){{\n{body}}});\n')
             continue
-        if r.get('caller'):
-            c,m,arg=(int(r[k],16) for k in ('caller','move','argument'))
-            entry=(word(c)&0x3ffffff)*4
-            prefix=labels[m] if m<c else ''
-            body=(f's.lo[{arg}]=0x1d00000;s.store(0x1d00064,4,{table});\n'
-                  +prefix+'[](Machine& s){\n'+labels[c]+'}(s);\n'
-                  +f'require(s.pc=={entry} && s.lo[31]=={c+8} && s.lo[4]==0x1d00000);\n'
-                  +'s.lo[16]=0;\n'+labels[entry+12]
-                  +f'require(s.lo[16]==0x1d00000);s.pc={start};\n'+body)
+        if r['hops']:
+            src=r['hops'][0][2]
+            prefix=f's.lo[{src}]=0x1d00000;s.store(0x1d00064,4,{table});\n'
+            for c,m,src,save,arg,saved in r['hops']:
+                entry=(word(c)&0x3ffffff)*4
+                prefix+=f'require(s.lo[{src}]==0x1d00000);s.pc={min(c,m)};\n'
+                prefix+=''.join('{\n'+labels[p]+'}\n' for p in range(m,c,4))
+                prefix+=('[](Machine& s){\n'+labels[c]+'}(s);\n'
+                         +f'require(s.pc=={entry} && s.lo[31]=={c+8} && s.lo[{arg}]==0x1d00000);\n'
+                         +f's.lo[{saved}]=0;\n'+labels[save]
+                         +f'require(s.lo[{saved}]==0x1d00000);\n')
+            body=prefix+r.get('guard','')+f's.pc={start};\n'+body
         else:
             body=r.get('guard','')+f's.lo[{reg}]=0x1d00000;s.store(0x1d00064,4,{table});\n'+body
     elif 'constructor_call' in r:
@@ -324,6 +350,9 @@ for name in ('skin-ram.bin','novice5-local.bin','novice6-local.bin'):
                       f'[](Machine& s){{\n{labels[0x303690]}}},[](Machine& s){{\n{tail}}});\n')
         results.append((pc,name,'accessor',0x304280))
     if rd(0x5841b0)!=0x5d9f40 or rd(0x5d9f54)!=0x42d250:raise ValueError('Changed stream table')
+    PalStackReceivers.emit(receiver_paths,word,rd,labels,result,results,name)
+    PalBoundedTables.emit(bounded,word,bytes(ram),rd,labels,result,results,name)
+    PalArrayPaths.emit(array_paths,word,bytes(ram),rd,labels,result,results,name)
     for pc,(table,slot,seq) in stack_paths.items():
         target=rd(table+slot)
         if rd(table+slot-4) or rd(target)!=word(target):raise ValueError(pc)
@@ -345,6 +374,12 @@ for name in ('skin-ram.bin','novice5-local.bin','novice6-local.bin'):
             if rd(p)!=word(p) or rd(p+4)!=word(p+4):raise ValueError(p)
             if p==0x10dfc4:body+='s.lo[18]=0;'
             if p==0x10df5c:body+='s.lo[17]=0;'
+            if p==0x10fb14:
+                body+='s.lo[3]=0;[](Machine& s){'+labels[p]+'}(s);require(s.pc==0x10fb40);'
+                continue
+            if p==0x1d12b0:body+='s.lo[17]=0x1234;'
+            if p==0x1d12f4:
+                body+='require(s.read(0x1d447a8,4)==0x1234 && s.read(0x1d447b0,4)==2 && !s.read(0x1d447ac,4) && !s.read(0x1d38b00,4));'
             if p in (0x10e9d0,0x10eda8,0x10f0a8):body+='s.lo[19]=0;'
             if p==0x10ea94:body+='s.lo[2]=0x1d02000;s.lo[17]=0;s.store(0x1d02008,4,0x1d03000);'
             if p in (0x10f3d8,0x10f550):body+='s.lo[17]=s.lo[18]=0x1d02000;'

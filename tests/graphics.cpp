@@ -4,6 +4,25 @@
 #include <memory>
 #include <fstream>
 int main() try {
+    // PSMT4 pairs across block/page boundaries, with tails and nonzero base.
+    {
+        auto bus=std::make_unique<GraphicsBus>();
+        for(unsigned w:{7u,8u,24u,128u,136u,256u})for(unsigned h:{3u,4u,17u,131u}){
+            std::fill(bus->vram.begin(),bus->vram.end(),0xa5);
+            auto expected=bus->vram;
+            std::vector<uint8_t> data(((w*h+31)/32)*16);
+            for(unsigned i=0;i<data.size();++i)data[i]=uint8_t(i*53+i/7);
+            for(unsigned i=0;i<w*h;++i){
+                unsigned p=GraphicsBus::nibble4(3,4,i%w,i/w),shift=4*(p&1);
+                expected[p/2]=uint8_t((expected[p/2]&~(15u<<shift))|
+                    (((data[i/2]>>((i&1)*4))&15)<<shift));
+            }
+            bus->gs[0x50]=0x1404000300000000ull;
+            bus->gs[0x52]=(uint64_t(h)<<32)|w;
+            bus->upload(data);
+            GraphicsBus::check(bus->vram==expected);
+        }
+    }
     {
         // A zero mask selects the original generic decoder for every lane.
         // Compare odd padded lengths, signed inputs and delta carry, including W.

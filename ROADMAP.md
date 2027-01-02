@@ -1,5 +1,9 @@
 # Roadmap
 
+## 72b · current priorities
+
+[Build 72b evidence](docs/72b.md) · [Track data](docs/performance-72.csv). Next checks include interactive frame pacing, the championship resource worker and an actual race reward after saving and restarting. The 16:9 output filter preserves PAL timing. Native 1080p and 60 unique frames per second remain open.
+
 The [progress log](PROGRESS.md) records local evidence. Milestones below require repeatable results.
 
 | Priority | Milestone | Acceptance evidence |

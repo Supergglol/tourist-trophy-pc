@@ -763,3 +763,9 @@
 3fbb30
 12cd40
 392f10
+# Interior entries after two NOPs in PAL floating-point routines.
+222018
+4658d8
+47b6d0
+4ce768
+4ce7a8

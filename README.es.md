@@ -6,7 +6,9 @@ Port experimental para Windows x64. El recompilador estático transforma rutinas
 
 ## Estado de desarrollo
 
-El código de esta rama es experimental. La última prueba automática de arranque en español alcanzó el límite de captura 850. La campaña completa, los desbloqueos y el mando físico siguen pendientes de validación. Las versiones descargables pueden ir por detrás de esta rama.
+**Build 72b · código experimental.** El lanzador guarda la opción 16:9. Ultra rendimiento escala 640×512 a 1920×1080 con filtro bicúbico. Siguen pendientes el renderizado 1080p nativo y los 60 fotogramas distintos por segundo. Esta actualización incluye fuentes, pruebas y documentación. Los instaladores anteriores pueden diferir.
+
+[Resultados y límites de la 72b](docs/72b.md) · [Rendimiento medido](docs/performance-72.csv) · [Compilación local](BUILD.md)
 
 [Resultados técnicos y límites de las pruebas](COMPATIBILITY.md) · [Plan de desarrollo](ROADMAP.md)
 ## Prueba para Windows x64
@@ -22,7 +24,7 @@ Busca **Tourist-Trophy-PAL-Setup.exe** en [Releases](https://github.com/Superggl
 | Garaje en español | El guion seleccionó los nueve iconos. Estado mostró dos vistas distintas. En el perfil de prueba se veía una plata y una moto. |
 | Modos | Aceleración, freno y giro analógico en Tsukuba. Rival, fracaso y reintento en Desafío. |
 | Arcade en español | Los guiones cargaron **45 combinaciones distintas de circuito y moto** en 31 circuitos con 26 motos de cinco grupos de cilindrada. En Hong Kong se observó movimiento y un choque contra la barrera. Falta verificar vueltas y carreras completas. |
-| Mando y rendimiento | Pruebas de conducción mediante guion. XInput detectado, pendiente verificar conducción física completa. En pista se han medido unos 7–12 campos/s. Quedan fallos de imagen, vídeo y sonido. |
+| Mando y rendimiento | Conducción por guion en la 72 sin presentación en ventana. Tsukuba 25,03 FPS y Fuji 21,51 FPS. Quedan por validar el mando físico, la imagen y el sonido. |
 
 ## Compilar y ejecutar
 

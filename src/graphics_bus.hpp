@@ -1,5 +1,6 @@
 #pragma once
 #include <array>
+#include <type_traits>
 #include <span>
 #include <vector>
 #include <cstring>
@@ -108,16 +109,39 @@ struct GraphicsBus {
     struct Vertex {uint64_t xy,st,rgba;};
     Vertex strip[2]{};
     void triangle(Vertex a,Vertex b,Vertex c);
+    struct Setup {
+        int64_t area;
+        uint16_t left,top,right,bottom;
+        int dx[3],dy[3],bias[3];
+    };
+    void trianglePrepared(Vertex a,Vertex b,Vertex c,const Setup* setup);
     void hdSprite(unsigned page,int left,int top,int right,int bottom);
     void vertex(uint64_t xy,bool kick);
     void run7aa();
     void run7d4();
     void kickPairs(unsigned src,unsigned pairs);
+    // Per-thread observer for presentation replays only. No bus layout change.
+    static inline thread_local void (*observeGif)(Bytes)=nullptr;
+    void replayGif(Bytes stream);
     void gif(Bytes b){
+        if(observeGif)observeGif(b);
+        decodeGif(b,*this);
+    }
+    template<class Output> static void decodeGif(Bytes b,Output& out){
+        auto& pending=out.pending;
+        auto& packets=out.packets;
+        auto& paired=out.paired;
+        auto& stripCount=out.stripCount;
+        auto& finishPending=out.finishPending;
+        auto& gs=out.gs;
+        auto put=[&](unsigned reg,uint64_t value){
+            if constexpr(std::is_same_v<Output,GraphicsBus>)gs[reg]=value;
+            else out.put(reg,value);
+        };
         while(!b.empty()){
             if(pending){
                 check(b.size()>=pending);
-                upload(b.first(pending));b=b.subspan(pending);pending=0;++packets;continue;
+                out.upload(b.first(pending));b=b.subspan(pending);pending=0;++packets;continue;
             }
             auto tag=take<uint64_t>(b),regs=take<uint64_t>(b);
             if(((tag>>58)&3)==2){
@@ -134,26 +158,26 @@ struct GraphicsBus {
                     if(reg==15)continue;
                     check(reg<=7 || reg==12 || reg==13);
                     if(!reg){stripCount=0;paired=false;}
-                    gs[reg]=value;
-                    if(reg==4 || reg==5 || reg==12 || reg==13)vertex(value,reg<12);
+                    put(reg,value);
+                    if(reg==4 || reg==5 || reg==12 || reg==13)out.vertex(value,reg<12);
                 }
                 if(count&1)take<uint64_t>(b);
                 if(tag&32768)++packets;
                 continue;
             }
             check(((tag>>58)&3)==0);
-            if(tag&(1ull<<46)){gs[0]=tag>>47&2047;stripCount=0;paired=false;}
+            if(tag&(1ull<<46)){put(0,tag>>47&2047);stripCount=0;paired=false;}
             // Packed STQ, RGBA, XYZF2 is the VU1 strip layout. Decode one
             // complete vertex at a time, retaining the original ADC decision.
             if(n==3 && (regs&0xfff)==0x412 && b.size()>=48*(tag&32767)){
                 for(unsigned i=0;i<(tag&32767);++i){
                     auto v=take<std::array<uint64_t,6>>(b);
-                    gs[2]=v[0];
-                    gs[1]=(v[2]&255)|((v[2]>>24)&0xff00)|((v[3]&255)<<16)|
-                          ((v[3]>>8)&0xff000000)|(v[1]<<32);
-                    gs[4]=(v[4]&65535)|((v[4]>>16)&0xffff0000)|
-                          ((v[5]>>4&0xffffff)<<32)|((v[5]>>36&255)<<56);
-                    vertex(gs[4],!(v[5]&(1ull<<47)));
+                    put(2,v[0]);
+                    put(1,(v[2]&255)|((v[2]>>24)&0xff00)|((v[3]&255)<<16)|
+                          ((v[3]>>8)&0xff000000)|(v[1]<<32));
+                    put(4,(v[4]&65535)|((v[4]>>16)&0xffff0000)|
+                          ((v[5]>>4&0xffffff)<<32)|((v[5]>>36&255)<<56));
+                    out.vertex(gs[4],!(v[5]&(1ull<<47)));
                 }
                 if(tag&32768)++packets;
                 continue;
@@ -163,21 +187,21 @@ struct GraphicsBus {
                 unsigned reg=(regs>>(4*(i%n)))&15;
                 auto data=take<uint64_t>(b),hi=take<uint64_t>(b),addr=hi&255;
                 if(reg==15)continue;
-                if(reg==2){gs[2]=data;packedQ=uint32_t(hi);continue;}
+                if(reg==2){put(2,data);packedQ=uint32_t(hi);continue;}
                 if(reg==1){
-                    gs[1]=(data&255)|((data>>24)&0xff00)|((hi&255)<<16)|((hi>>8)&0xff000000)|(uint64_t(packedQ)<<32);
+                    put(1,(data&255)|((data>>24)&0xff00)|((hi&255)<<16)|((hi>>8)&0xff000000)|(uint64_t(packedQ)<<32));
                     continue;
                 }
                 if(reg==4){
-                    gs[4]=(data&65535)|((data>>16)&0xffff0000)|((hi>>4&0xffffff)<<32)|((hi>>36&255)<<56);
-                    vertex(gs[4],!(hi&(1ull<<47)));continue;
+                    put(4,(data&65535)|((data>>16)&0xffff0000)|((hi>>4&0xffffff)<<32)|((hi>>36&255)<<56));
+                    out.vertex(gs[4],!(hi&(1ull<<47)));continue;
                 }
                 check(reg==14 && addr<128);
                 if(!addr){stripCount=0;paired=false;}
-                gs[addr]=data;
+                put(addr,data);
                 if(addr==0x61)finishPending=true;
                 // A+D uses the same GS vertex queue as REGLIST.
-                if(addr==4 || addr==5 || addr==12 || addr==13)vertex(data,addr<12);
+                if(addr==4 || addr==5 || addr==12 || addr==13)out.vertex(data,addr<12);
             }
             if(tag&32768)++packets;
         }
@@ -254,10 +278,25 @@ struct GraphicsBus {
         unsigned width=1+((op>>2)&3),size=4>>(op&3);
         unsigned cl=vifCycle&255,wl=vifCycle>>8&255;
         if(!wl)wl=256;
-        check(size && wl>=cl && (wl==cl || !cl));
-        unsigned bytes=cl?count*width*size:0;
+        // Skip inserts holes in VU memory. Fill inserts writes without
+        // consuming the following vector or the next VIF command.
+        check(size);
+        const bool fill=cl<wl;
+        const unsigned inputs=fill ? (count/wl)*cl+std::min(count%wl,cl) : count;
+        const unsigned bytes=inputs*width*size;
         check(b.size()>=((bytes+3)&~3u));
-        if(cl && !(op&16) && addr+count<=vuData.size() && (vifMode==0 || vifMode==2)){
+        if(fill && cl){
+            // Only row substitution and write protection have an unambiguous
+            // source in a fill slot. Reject unsupported masks before writing.
+            for(unsigned slot=0;slot<std::min(wl,count);++slot){
+                unsigned mask=op&16?(vifMask>>(8*std::min(slot,3u)))&255:0;
+                for(unsigned k=0;k<4;++k){
+                    const unsigned select=(mask>>(2*k))&3;
+                    check(select!=2 && (slot<cl || select!=0));
+                }
+            }
+        }
+        if(cl==wl && !(op&16) && addr+count<=vuData.size() && (vifMode==0 || vifMode==2)){
             // Fixed-size loads avoid a variable-size memcpy per component.
             auto decode=[&]<typename T,unsigned N,bool delta>(){
                 for(unsigned i=0;i<count;++i){
@@ -290,17 +329,19 @@ struct GraphicsBus {
         }
         for(unsigned i=0;i<count;++i){
             Quad src=vifRow;
-            if(cl){
+            if(!fill || i%wl<cl){
+                const unsigned input=fill ? i/wl*cl+i%wl : i;
                 for(unsigned j=0;j<width;++j){
                     unsigned v=0;
-                    std::memcpy(&v,b.data()+(i*width+j)*size,size);
+                    std::memcpy(&v,b.data()+(input*width+j)*size,size);
                     if(!(imm&0x4000) && size<4)v=size==1?uint32_t(int8_t(v)):uint32_t(int16_t(v));
                     src[j]=v;
                 }
                 if(width==1)src.fill(src[0]);
                 if(width==2){src[2]=src[0];src[3]=src[1];}
             }
-            auto& dst=vuData.at(addr+i);
+            unsigned offset=fill ? i : i/wl*cl+i%wl;
+            auto& dst=vuData[(addr+offset)&1023];
             for(unsigned k=0;k<4;++k){
                 unsigned mask=op&16?(vifMask>>(8*std::min(i%wl,3u)+2*k))&3:0;
                 check(mask!=2);
@@ -413,7 +454,12 @@ struct GraphicsBus {
             }
         }
         if(ch!=2)vif(ch,stream);
-        else {recordFrame(2,stream);submitPath3(stream);}
+        else {
+            // In native mode recordFrame may transfer the complete, unmasked
+            // DMA stream to the GS queue. An empty GIF stream decodes no tags.
+            recordFrame(2,stream);
+            submitPath3(stream);
+        }
         if(!ch && vif0IRQ)return;
         r[2]=0;r[0]&=~256u;
     }

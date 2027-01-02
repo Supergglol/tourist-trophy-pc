@@ -6,7 +6,9 @@ Experimental Windows x64 port of Tourist Trophy. A static recompiler translates 
 
 ## Development status
 
-The latest automated Spanish boot reached capture limit 850. Full career progression, unlocks and physical controller play remain unverified. Published installers may lag behind this branch.
+**Build 72b · experimental source snapshot.** The launcher saves the 16:9 setting. Performance mode scales 640×512 to 1920×1080 with a bicubic filter. Native 1080p rendering and 60 distinct frames per second remain goals. This update contains source, tests and documentation. Older installers may differ.
+
+[72b results and limitations](docs/72b.md) · [Measured performance](docs/performance-72.csv) · [Local build](BUILD.md)
 
 [Technical results and test limits](COMPATIBILITY.md) · [Development priorities](ROADMAP.md)
 ## Windows x64 test build
@@ -22,7 +24,7 @@ Open [Releases](https://github.com/Supergglol/tourist-trophy-pc/releases) and lo
 | Garage (Spanish) | The script selected all nine icons. Estado showed two distinct views. The test profile showed one silver medal and one bike. |
 | Riding | Scripted throttle, braking and analog steering at Tsukuba. Challenge mode reached an opponent, failure and retry. |
 | Arcade (Spanish) | Scripts loaded **45 distinct track and bike combinations** covering 31 circuits and 26 bikes across five displacement classes. The extended Hong Kong run showed movement and a barrier collision. Full laps and race finishes remain unverified. |
-| Controls and performance | XInput detected. Full physical riding remains unverified. Earlier track runs measured about 7–12 fields/s. Rendering, audio and video are incomplete. |
+| Controls and performance | Scripted driving in build 72 averaged 25.03 FPS at Tsukuba and 21.51 at Fuji before window presentation. Physical controller play, audio and video fidelity remain under review. |
 
 ## Build locally
 

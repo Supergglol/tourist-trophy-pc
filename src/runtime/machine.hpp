@@ -21,6 +21,27 @@ constexpr int32_t eeOrder(uint32_t bits){
     if(magnitude<0x00800000)return 0;
     return bits>>31 ? -magnitude : magnitude;
 }
+// ADD.S and SUB.S: a finite EE result may carry into exponent 255.
+// Keep the existing host path below that boundary. In the high range,
+// align the two significands as integers so no IEEE infinity/NaN is formed.
+inline uint32_t eeAdd(uint32_t x,uint32_t y){
+    constexpr uint32_t magnitude=0x7fffffffu, sign=0x80000000u;
+    if((x&magnitude)<0x7f000000u && (y&magnitude)<0x7f000000u)
+        return std::bit_cast<uint32_t>(std::bit_cast<float>(x)+std::bit_cast<float>(y));
+    if((x&magnitude)<(y&magnitude))std::swap(x,y);
+    int exp=(x>>23)&255;
+    const unsigned gap=exp-((y>>23)&255);
+    if(gap>24)return x;
+    const uint64_t a=uint64_t(0x800000u|(x&0x7fffffu))<<gap;
+    const uint64_t b=0x800000u|(y&0x7fffffu);
+    const uint64_t sum=((x^y)&sign)?a-b:a+b;
+    if(!sum)return 0;
+    const int shift=int(std::bit_width(sum))-24;
+    exp+=shift-int(gap);
+    if(exp>255)return (x&sign)|magnitude;
+    const auto sig=shift<0?sum<<(-shift):sum>>shift;
+    return (x&sign)|(uint32_t(exp)<<23)|(uint32_t(sig)&0x7fffffu);
+}
 // EE scalar arithmetic truncates significands toward zero. Keep the host
 // rounding mode untouched so rasterization and timing code are unaffected.
 inline uint32_t eeMultiply(uint32_t x,uint32_t y){
@@ -279,9 +300,13 @@ struct Machine : State {
         auto* bytes=reinterpret_cast<uint8_t*>(&r)+(left?width-n:0);
         unsigned start=left?a-offset:a;
         if(start>=0x20000000 && start<0x22000000)start-=0x20000000;
+        // Check the whole aligned word, even when only three or five
+        // bytes are transferred. Keep gaps between installed images unmapped.
+        if(start>=0x80074000u && palKernelWindow(a-offset,width))start-=0x80000000u;
         uint8_t* mem=nullptr;
         if(start<=ram.size()-n)mem=ram.data()+start;
         else if(start>=0x70000000 && start<=0x70004000-n)mem=scratch+(start-0x70000000);
+        else if(start>=0x11004000 && start<=0x11005000-n)mem=bus.vu0Data.data()+(start-0x11004000);
         require(mem!=nullptr);
         if(op<40){
             std::memcpy(bytes,mem,n);

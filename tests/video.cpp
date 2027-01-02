@@ -63,5 +63,38 @@ int main(){
     if(dst!=reference)return 16;
     videoScale(src.data(),dst.data(),256);
     if(dst==reference)return 17;
+    // A movie cut must not acquire bright or dark rings on either axis.
+    for(int y=0;y<256;++y)for(int x=0;x<640;++x)
+        src[y*640+x]=(x>=320 && y>=128)?0xb0b0b0u:0x303030u;
+    scale(src.data(),reference.data(),256);
+    videoScale(src.data(),dst.data(),256,true,true);
+    for(int y=0;y<height;++y)for(int x=margin;x<width-margin;++x){
+        auto v=dst[y*width+x]&255;
+        if(v<48 || v>176)return 31;
+    }
+    scale(src.data(),dst.data(),256);
+    if(dst!=reference)return 32;
+    // Independent scalar reference, including alpha, edges and both margins.
+    uint32_t seed=1234567;
+    for(auto& pixel:reference)pixel=seed=1664525u*seed+1013904223u;
+    finishTo(reference.data(),dst.data());
+    for(int y=0;y<height;++y)for(int x=0;x<width;++x){
+        int i=y*width+x;
+        auto expected=reference[i];
+        if(y>0 && y<height-1 && x>margin && x<width-margin-1){
+            expected=0;
+            for(int shift=0;shift<32;shift+=8){
+                auto channel=[&](int j){return int((reference[i+j]>>shift)&255);};
+                int c=channel(0),lo=c,hi=c,sum=0;
+                for(int offset:{-1,1,-width,width}){
+                    int v=channel(offset);sum+=v;
+                    lo=std::min(lo,v);hi=std::max(hi,v);
+                }
+                float sharpened=c+(4*c-sum)*.18f;
+                expected|=uint32_t(std::clamp(int(std::nearbyint(sharpened)),lo,hi))<<shift;
+            }
+        }
+        if(dst[i]!=expected)return 18;
+    }
     std::cout<<"PAL field cadence, phase, mask, acknowledgement, reset and video rows passed\n";
 }

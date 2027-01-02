@@ -48,7 +48,10 @@ add_custom_command(OUTPUT catalog_break.inc
 add_custom_command(OUTPUT catalog_eret.inc
  COMMAND extend --instruction-test "${CMAKE_SOURCE_DIR}/tests/catalog_eret.txt" catalog_eret.inc
  DEPENDS extend tests/catalog_eret.txt VERBATIM)
-add_executable(catalog_ops_test tests/catalog_ops.cpp catalog_ops.inc catalog_break.inc catalog_eret.inc)
+add_custom_command(OUTPUT catalog_div.inc
+ COMMAND extend --instruction-test "${CMAKE_SOURCE_DIR}/tests/catalog_div.txt" catalog_div.inc
+ DEPENDS extend tests/catalog_div.txt VERBATIM)
+add_executable(catalog_ops_test tests/catalog_ops.cpp catalog_ops.inc catalog_break.inc catalog_eret.inc catalog_div.inc)
 target_include_directories(catalog_ops_test PRIVATE "${CMAKE_BINARY_DIR}")
 add_test(NAME catalog_ops COMMAND catalog_ops_test)
 set(ROOTS "${CMAKE_SOURCE_DIR}/src/recompiler/core_paths.txt")
@@ -143,6 +146,10 @@ add_executable(video_test tests/video.cpp)
 add_test(NAME pal_video COMMAND video_test)
 add_executable(pss_audio_test tests/pss_audio.cpp)
 add_test(NAME pss_audio COMMAND pss_audio_test)
+add_executable(pal_wide_test tests/pal_wide.cpp)
+add_test(NAME pal_wide_output COMMAND pal_wide_test)
+add_executable(spu_retrigger_test tests/spu_retrigger.cpp)
+add_test(NAME spu_retrigger COMMAND spu_retrigger_test)
 add_executable(selector_mixer_test tests/selector_mixer.cpp)
 add_test(NAME selector_mixer COMMAND selector_mixer_test)
 set_tests_properties(selector_mixer PROPERTIES SKIP_RETURN_CODE 77)
@@ -159,9 +166,17 @@ if(CMAKE_CXX_COMPILER_ID STREQUAL "Clang")
   set_property(TARGET indirect_fuzz PROPERTY MSVC_RUNTIME_LIBRARY MultiThreaded)
 endif()
 set(PAL_RASTER_SOURCES src/triangle.cpp src/gs_compute.cpp src/runtime/ipu.cpp src/runtime/gs_download.cpp src/frame_capture.cpp)
+add_custom_command(OUTPUT pal_road_dxil.h
+ COMMAND "${PWSH}" -NoProfile -File "${CMAKE_SOURCE_DIR}/tools/build_road.ps1" -Output "${CMAKE_CURRENT_BINARY_DIR}/pal_road_dxil.h"
+ DEPENDS tools/build_road.ps1 src/gs_road.hlsl.inc VERBATIM)
+add_custom_target(pal_road_shader DEPENDS pal_road_dxil.h)
 add_library(pal_raster STATIC ${PAL_RASTER_SOURCES})
+add_dependencies(pal_raster pal_road_shader)
+target_include_directories(pal_raster PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
 if(TARGET indirect_fuzz)
   add_library(pal_fuzz_runtime STATIC EXCLUDE_FROM_ALL ${PAL_RASTER_SOURCES})
+  add_dependencies(pal_fuzz_runtime pal_road_shader)
+  target_include_directories(pal_fuzz_runtime PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
   set_property(TARGET pal_fuzz_runtime PROPERTY MSVC_RUNTIME_LIBRARY MultiThreaded)
   target_link_libraries(indirect_fuzz PRIVATE pal_fuzz_runtime)
 endif()
@@ -183,9 +198,32 @@ add_custom_target(texture DEPENDS notice.tex)
 add_dependencies(probe texture)
 add_test(NAME pal_notice COMMAND notice)
 
-add_executable(play_pal WIN32 src/play_pal.cpp tests/probe.cpp $<TARGET_OBJECTS:pal_core> $<TARGET_OBJECTS:elf_blocks>)
-target_sources(play_pal PRIVATE $<TARGET_OBJECTS:pal_catalog>)
-target_compile_definitions(play_pal PRIVATE CORE_PASS TT_DESKTOP)
-target_include_directories(play_pal PRIVATE "${CMAKE_BINARY_DIR}")
-target_link_libraries(play_pal PRIVATE pal_raster)
-set_target_properties(play_pal PROPERTIES OUTPUT_NAME "Tourist Trophy" RUNTIME_OUTPUT_DIRECTORY "${CMAKE_SOURCE_DIR}")
+add_executable(play_pal WIN32)
+# Explicit local test target. Share the translated objects and keep the
+# normal executable, its logs and its memory cards outside the preview.
+add_executable(play_pal_preview WIN32 EXCLUDE_FROM_ALL)
+foreach(desktop IN ITEMS play_pal play_pal_preview)
+  target_sources(${desktop} PRIVATE src/play_pal.cpp tests/probe.cpp
+    $<TARGET_OBJECTS:pal_core> $<TARGET_OBJECTS:elf_blocks> $<TARGET_OBJECTS:pal_catalog>)
+  target_compile_definitions(${desktop} PRIVATE CORE_PASS TT_DESKTOP)
+  target_include_directories(${desktop} PRIVATE "${CMAKE_BINARY_DIR}")
+  target_link_libraries(${desktop} PRIVATE pal_raster)
+  set_target_properties(${desktop} PROPERTIES OUTPUT_NAME "Tourist Trophy")
+endforeach()
+set_target_properties(play_pal PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_SOURCE_DIR}")
+set_target_properties(play_pal_preview PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/PAL-Preview")
+
+add_executable(pal_diff EXCLUDE_FROM_ALL tests/pal_diff.cpp
+  $<TARGET_OBJECTS:pal_core> $<TARGET_OBJECTS:pal_catalog>)
+target_compile_definitions(pal_diff PRIVATE CORE_PASS)
+target_link_libraries(pal_diff PRIVATE pal_raster)
+target_link_options(pal_diff PRIVATE "-Wl,/MAP:pal_diff.map")
+
+# Private verification only. The RAM snapshot is never packaged.
+add_executable(pal_jalr8 EXCLUDE_FROM_ALL tests/pal_jalr8.cpp
+  $<TARGET_OBJECTS:pal_core> $<TARGET_OBJECTS:pal_catalog>)
+target_compile_definitions(pal_jalr8 PRIVATE CORE_PASS)
+target_link_libraries(pal_jalr8 PRIVATE pal_raster)
+add_custom_target(check_pal_jalr8
+  COMMAND pal_jalr8 "${CMAKE_BINARY_DIR}/skin-ram.bin" "${CMAKE_BINARY_DIR}/core-local.bin"
+  DEPENDS pal_jalr8 VERBATIM)

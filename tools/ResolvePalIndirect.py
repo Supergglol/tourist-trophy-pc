@@ -133,7 +133,24 @@ def analyze(files):
         if 4703980<=off<=4703980+0xa2d7c-4 and not addr%4:
             return int.from_bytes(data[off:off+4],'little')
 
+    def short_leaf(dst):
+        # Some vtables point at tiny accessors known only as blocks.
+        # Keep these hypotheses separate from catalogued entry points.
+        if dst not in known or dst in starts or dst%4 or not 0x100000<=dst<0x57bf60:
+            return False
+        def simple(w):
+            op=w>>26
+            return op in (9,12,13,15,25,32,33,35,36,37,39,40,41,43,49,57) or (
+                not op and (w==0 or w&63 in (33,35,36,37,38,39,42,43,45)))
+        for pc in range(dst,dst+12,4):
+            if word(pc)==0x03e00008:
+                return simple(word(pc+4))
+            if not simple(word(pc)) or pc+4 in starts:
+                return False
+        return False
+
     tables=defaultdict(set)
+    leaves=set()
     with (build/'pal-indirect-tables.tsv').open('w',encoding='ascii',newline='') as f:
         out=csv.writer(f,delimiter='\t')
         out.writerow(('expression','store_pc','possible_table','slot_address','initial_target'))
@@ -145,14 +162,23 @@ def analyze(files):
                 continue
             for addr,writer in sorted(stores[field]):
                 dst=init(addr+slot)
-                if dst not in starts or dst not in known or init(addr+slot-4)!=0:
+                if dst not in known or init(addr+slot-4)!=0:
                     continue
                 # Require a second adjacent record with a known function.
                 if not any(init(addr+slot+d) in known and init(addr+slot+d-4)==0
                            for d in (-8,8)):
                     continue
+                if dst not in starts:
+                    if short_leaf(dst):
+                        leaves.add((key,writer,addr,addr+slot,dst))
+                    continue
                 tables[key].add(dst)
                 out.writerow((key,f'{writer:x}',f'{addr:x}',f'{addr+slot:x}',f'{dst:x}'))
+    with (build/'pal-indirect-leaves.tsv').open('w',encoding='ascii',newline='') as f:
+        out=csv.writer(f,delimiter='\t')
+        out.writerow(('expression','store_pc','possible_table','slot_address','initial_target'))
+        for key,*values in sorted(leaves):
+            out.writerow([key]+[f'{x:x}' for x in values])
     matched=Counter()
     for pc,dsts in edges.items():
         key=classify(pc,(word(pc)>>21)&31)

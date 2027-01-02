@@ -7,11 +7,15 @@ param(
     [switch]$Card,[switch]$ResumeCard,[switch]$SeparateProfiles,
     [string]$CardCopy,
     [switch]$StaticOnly,
+    [switch]$DebugExam,
     [ValidateRange(0,99999)][int]$PauseField=0,
     [ref]$RunPrefix,
     [ValidatePattern('^\d+=\d+(:\d+(:-?\d+)?)?(,\d+=\d+(:\d+(:-?\d+)?)?)*$')][string]$TapsP2
 )
 $ErrorActionPreference='Stop'
+if($DebugExam -and (!$CardCopy -or !$ResumeCard -or !$StaticOnly -or $SeparateProfiles)){
+    throw 'DebugExam requiere una copia aislada de tarjeta y -ResumeCard -StaticOnly'
+}
 foreach($tap in @($Taps,$TapsP2) -split ',' | Where-Object {$_}){
     $axis=[int](($tap -split '[=:]')[3])
     if($axis -lt -32768 -or $axis -gt 32767){throw 'Eje fuera de rango'}
@@ -24,7 +28,8 @@ foreach($shot in $Shots){if($shot -lt 1 -or $shot -ge $Limit){throw "Captura fue
 foreach($language in $Languages){
     if(Get-Process coretest,'Tourist Trophy' -ErrorAction Ignore){throw 'Juego en uso'}
     & (Join-Path $root 'dev.ps1') core-only
-    $prefix=Join-Path $build "menu-$language-$([guid]::NewGuid())"
+    $kind=if($DebugExam){'debug-exam'}else{'menu'}
+    $prefix=Join-Path $build "$kind-$language-$([guid]::NewGuid())"
     if($RunPrefix){$RunPrefix.Value=$prefix}
     $cardDir=$null
     if($CardCopy){
@@ -34,6 +39,7 @@ foreach($language in $Languages){
         Copy-Item -LiteralPath $CardCopy -Destination (Join-Path $cardDir 'PAL-slot1.ttmc')
     }
     $settings=@{
+        TT_DEBUG_EXAM=if($DebugExam){'1'}else{$null}
         TT_TEST_CARD_DIR=$cardDir
         TT_LANGUAGE=$language; TT_MENU_TAPS=$Taps; TT_TEST_FLIPS="$Limit"
         TT_MENU_TAPS_P2=if($TapsP2){$TapsP2}else{$null}

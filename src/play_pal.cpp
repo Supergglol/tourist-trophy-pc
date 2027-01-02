@@ -6,31 +6,39 @@
 #include <vector>
 #include <shellapi.h>
 #include <commdlg.h>
-#include <wincrypt.h>
-#pragma comment(lib,"advapi32.lib")
+#include <bcrypt.h>
+#include <iostream>
+#include "pal_diagnostics.hpp"
+#pragma comment(lib,"bcrypt.lib")
 #pragma comment(lib,"shell32.lib")
 #pragma comment(lib,"comdlg32.lib")
 
 static bool matchesPAL(const std::filesystem::path& file){
-    std::ifstream input(file,std::ios::binary|std::ios::ate);
-    if(input.tellg()!=std::streamoff(3173777408LL))return false;
-    input.seekg(0);
-    std::vector<BYTE> buffer(1024*1024);
-    HCRYPTPROV provider{};
-    HCRYPTHASH hash{};
-    if(!CryptAcquireContextW(&provider,nullptr,nullptr,PROV_RSA_AES,CRYPT_VERIFYCONTEXT))return false;
-    bool ok=CryptCreateHash(provider,CALG_SHA_256,0,0,&hash);
-    while(ok && input){
-        input.read(reinterpret_cast<char*>(buffer.data()),buffer.size());
-        if(input.gcount())ok=CryptHashData(hash,buffer.data(),DWORD(input.gcount()),0);
+    // Let Windows prefetch the next extent while CNG hashes the current one.
+    // Read every byte on every launch, even when the path hasn't changed.
+    std::vector<BYTE> buffer(4*1024*1024);
+    auto input=CreateFileW(file.c_str(),GENERIC_READ,FILE_SHARE_READ,nullptr,
+                          OPEN_EXISTING,FILE_FLAG_SEQUENTIAL_SCAN,nullptr);
+    if(input==INVALID_HANDLE_VALUE)return false;
+    LARGE_INTEGER size{};
+    BCRYPT_ALG_HANDLE provider{};
+    BCRYPT_HASH_HANDLE hash{};
+    bool ok=GetFileSizeEx(input,&size) && size.QuadPart==3173777408LL &&
+        BCryptOpenAlgorithmProvider(&provider,BCRYPT_SHA256_ALGORITHM,nullptr,0)==0 &&
+        BCryptCreateHash(provider,&hash,nullptr,0,nullptr,0,0)==0;
+    for(auto left=size.QuadPart;ok && left>0;){
+        DWORD got=0;
+        ok=ReadFile(input,buffer.data(),DWORD(buffer.size()),&got,nullptr) &&
+           got && got<=left && BCryptHashData(hash,buffer.data(),got,0)==0;
+        left-=got;
     }
+    CloseHandle(input);
     BYTE digest[32];
-    DWORD size=sizeof digest;
-    ok=ok && input.eof() && !input.bad() && CryptGetHashParam(hash,HP_HASHVAL,digest,&size,0)
-        && size==32 && !memcmp(digest,"\x3e\xef\x5d\x72\xff\xb9\xa6\xf9\x49\xa6\xb9\x89\x49\xf5\x0d\xdb"
+    ok=ok && BCryptFinishHash(hash,digest,sizeof digest,0)==0
+        && !memcmp(digest,"\x3e\xef\x5d\x72\xff\xb9\xa6\xf9\x49\xa6\xb9\x89\x49\xf5\x0d\xdb"
                                      "\xa2\xf4\xcb\xab\x89\xbd\x87\x98\x86\x0d\x81\xdd\x64\xe9\xef\xd1",32);
-    if(hash)CryptDestroyHash(hash);
-    CryptReleaseContext(provider,0);
+    if(hash)BCryptDestroyHash(hash);
+    if(provider)BCryptCloseAlgorithmProvider(provider,0);
     return ok;
 }
 
@@ -39,6 +47,37 @@ int WINAPI wWinMain(HINSTANCE,HINSTANCE,PWSTR args,int){
     wchar_t path[32768];
     if(!GetModuleFileNameW(nullptr,path,32768))return 1;
     auto root=fs::path(path).parent_path();
+    if(!std::getenv("TT_RENDERER") && GetPrivateProfileIntW(L"Graphics",L"Renderer",12,(root/L"Graphics.ini").c_str())==11)
+        _putenv_s("TT_RENDERER","11");
+    _putenv_s("TT_WIDE_OUTPUT",GetPrivateProfileIntW(L"Graphics",L"Wide",0,(root/L"Graphics.ini").c_str())?"1":"");
+    wchar_t preset[32]{};
+    GetPrivateProfileStringW(L"Graphics",L"Mode",L"HD",preset,32,(root/L"Graphics.ini").c_str());
+    _putenv_s("TT_NATIVE_FAST","");
+    // Keep diagnostic environment overrides independent of local presets.
+    if(!std::getenv("TT_SCENE_HD") && !std::getenv("TT_LEGACY_FIELD")){
+        if(!_wcsicmp(preset,L"Ultra rendimiento")){
+            _putenv_s("TT_NATIVE_FAST","1");
+            _putenv_s("TT_CHAIN_EE","1");
+            _putenv_s("TT_FAST_SELECTOR","1");
+        }
+        if(!_wcsicmp(preset,L"Ultra")){
+            _putenv_s("TT_SCENE_HD","1");
+            if(!std::getenv("TT_SAMPLE_GEOMETRY")){
+                wchar_t mode[16]{};
+                GetPrivateProfileStringW(L"Graphics",L"Geometry",L"Auto",mode,16,(root/L"Graphics.ini").c_str());
+                if(!_wcsicmp(mode,L"CPU"))_putenv_s("TT_SAMPLE_GEOMETRY","0");
+                if(!_wcsicmp(mode,L"GPU"))_putenv_s("TT_SAMPLE_GEOMETRY","1");
+            }
+            if(!std::getenv("TT_GRID_GPU")){
+                wchar_t grid[16]{};
+                GetPrivateProfileStringW(L"Graphics",L"GpuGrid",L"Auto",grid,16,(root/L"Graphics.ini").c_str());
+                _putenv_s("TT_GRID_GPU",!_wcsicmp(grid,L"CPU")?"0":!_wcsicmp(grid,L"GPU")?"1":"auto");
+            }
+        }
+        if(!GetPrivateProfileIntW(L"Graphics",L"UltraSelector",1,(root/L"Graphics.ini").c_str()))
+            _putenv_s("TT_FAST_SELECTOR","1");
+        if(!_wcsicmp(preset,L"Legacy"))_putenv_s("TT_LEGACY_FIELD","1");
+    }
     auto fail=[](const wchar_t* message){
         MessageBoxW(nullptr,message,L"Tourist Trophy PAL",MB_OK|MB_ICONERROR);
         return 1;
@@ -123,6 +162,7 @@ int WINAPI wWinMain(HINSTANCE,HINSTANCE,PWSTR args,int){
     _putenv_s("TT_AUTO_ROUTE",route?"1":"");
     _putenv_s("TT_PRESENT",bootTest?"":"1");
     _putenv_s("TT_TIMINGS","1");
+    if(!bootTest && !std::getenv("TT_NO_PC_SAMPLES") && !std::getenv("TT_NATIVE_FAST"))_putenv_s("TT_SAMPLE_PC","1");
     auto logs=root/L"PAL-Logs";
     fs::create_directories(logs,ec);
     if(ec || !SetCurrentDirectoryW(logs.c_str())){
@@ -134,14 +174,30 @@ int WINAPI wWinMain(HINSTANCE,HINSTANCE,PWSTR args,int){
     auto lock=CreateFileW(L"pal-session.lock",GENERIC_WRITE,0,nullptr,OPEN_ALWAYS,
                           FILE_ATTRIBUTE_TEMPORARY|FILE_FLAG_DELETE_ON_CLOSE,nullptr);
     if(lock==INVALID_HANDLE_VALUE)return fail(L"Hay otra partida abierta o falta permiso de escritura.");
+    palLog::begin(preset);
     if(!route && !bootTest && !live){
         fs::create_directories(root/L"PAL-Saves",ec);
         if(ec)return fail(L"No se pudo abrir PAL-Saves.");
     }
+    if(!bootTest)MoveFileExW(L"prueba-visual.log",L"partida-anterior.log",MOVEFILE_REPLACE_EXISTING);
     if(!freopen(bootTest?"desktop-boot.log":"prueba-visual.log","w",stderr) ||
        !freopen("NUL","w",stdout))
         return fail(L"No se pudo abrir la cache local o el registro.");
+    // Flush at diagnostic boundaries (endl), not on every formatted field.
+    std::cerr.unsetf(std::ios::unitbuf);
+    std::cerr.tie(nullptr);
+    std::cerr<<"PAL build 72b mode "<<palLog::preset<<" native_fast "<<(std::getenv("TT_NATIVE_FAST")!=nullptr)<<std::endl;
     extern int runPalDesktop(bool);
-    try{return runPalDesktop(bootTest);}
-    catch(const std::exception& e){fprintf(stderr,"%s\n",e.what());return bootTest?5:fail(L"Error de lectura. Consulta PAL-Logs.");}
+    try{
+        int result=runPalDesktop(bootTest);
+        if(result)palLog::report("Salida con error del nucleo",DWORD(result));
+        return result;
+    }catch(const std::exception& e){
+        palLog::report(e.what());
+        fprintf(stderr,"%s\n",e.what());
+        return bootTest?5:fail(L"El juego se ha detenido. Consulta PAL-Logs\\ultimo-fallo.log.");
+    }catch(...){
+        palLog::report("Excepcion desconocida");
+        return bootTest?5:fail(L"El juego se ha detenido. Consulta PAL-Logs\\ultimo-fallo.log.");
+    }
 }

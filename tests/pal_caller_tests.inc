@@ -38,7 +38,30 @@ int checkPalHeap(Machine& m,Session& session){
 
 }
 
+#include "pal_registry_tests.inc"
+#include "pal_handle_tests.inc"
+#include "pal_callback_tests.inc"
+#include "pal_backlink_tests.inc"
+#include "pal_nested_tests.inc"
+#include "pal_family60_tests.inc"
+#include "pal_free_tests.inc"
+#include "pal_obj35_tests.inc"
+#include "pal_tree35_tests.inc"
+#include "pal_ex10_tests.inc"
+#include "pal_h10_tests.inc"
+#include "pal_link8_tests.inc"
+#include "pal_reg8_tests.inc"
+#include "pal_root_script_tests.inc"
+#include "pal_action_context_tests.inc"
+#include "pal_disc_strb_tests.inc"
+#include "pal_child_script_tests.inc"
+#include "pal_component_tests.inc"
+#include "pal_message_tests.inc"
+#include "pal_pool_tests.inc"
 static int checkPalCaller(){
+    checkPalDiscStrb();
+    checkPalRootScripts();
+    checkPalActionContext();
     // Test the allocation-site constructor without calling the live allocator.
     for(auto name:{"skin-ram.bin","novice5-local.bin","novice6-local.bin"}){
         Machine m;
@@ -59,6 +82,32 @@ static int checkPalCaller(){
         require(m.pc==0x26e7c4 && m.lo[18]==object && m.lo[29]==0x1ff0000);
         require(m.read(object+0x974,4)==0x5bd880 && m.read(0x5bd88c,4)==0x2742e8);
         std::cerr<<name<<" factory ctor 274248 table 5bd880 OK\n";
+        checkPalBacklinks(m,session);
+        checkPalRegistry(m,session);
+        if(std::string_view(name)=="skin-ram.bin")checkPalHandles(m,session);
+        checkPalCallbacks(m,session);
+        checkPalPairedOwner(m,session);
+        checkPalNested(m,session);
+        checkPalFamily60(m,session);
+        checkPalFree(m,session);
+        checkPalObj35(m,session);
+        checkPalComponents(m,session);
+        checkPalMessages(m,session);
+        checkPalPools(m,session);
+        checkPalReg8(m,session);
+        checkPalEx10(m,session);
+        checkPalH10(m,session);
+        // Event construction retains a weak reference in this disposable RAM.
+        checkPalTree35(m,session);
+        checkPalLink8(m,session);
+        // The earlier suites allocate in this same guest heap. Reload
+        // before following the captured script objects and their links.
+        in.clear();
+        in.seekg(-std::streamoff(m.ram.size()),std::ios::end);
+        require(bool(in.read(reinterpret_cast<char*>(m.ram.data()),m.ram.size())));
+        Session childSession;
+        childSession.argv=1;
+        checkPalChildScript(m,childSession);
     }
     struct Route {unsigned entry,call,slot;};
     constexpr Route routes[]={{0x1064c8,0x106294,0xa4},{0x1063e0,0x1060f8,0x94},

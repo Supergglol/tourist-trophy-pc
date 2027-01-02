@@ -11,74 +11,52 @@
 class PalPresenter {
     using Clock=std::chrono::steady_clock;
     using Image=std::vector<uint32_t>;
-    struct Pair {
-        std::shared_ptr<const Image> before,after;
-        Clock::time_point stamp;
-        bool smooth=false;
-    };
     std::mutex guard;
     std::condition_variable_any ready;
-    Pair pair;
+    std::shared_ptr<const Image> latest;
     std::shared_ptr<Image> buffers[4];
+    uint64_t serial=0;
     std::jthread worker;
-    static void tween(Image& dst,const Image& a,const Image& b,int t){
-        const auto factor=_mm_set1_epi16(short(t)),zero=_mm_setzero_si128();
-        auto mix=[&](__m128i x,__m128i y){
-            return _mm_add_epi16(x,_mm_srai_epi16(_mm_add_epi16(_mm_set1_epi16(32),
-                _mm_mullo_epi16(_mm_sub_epi16(y,x),factor)),6));
-        };
-        for(size_t i=0;i<a.size();i+=4){
-            auto x=_mm_loadu_si128((const __m128i*)(a.data()+i));
-            auto y=_mm_loadu_si128((const __m128i*)(b.data()+i));
-            auto v=_mm_packus_epi16(mix(_mm_unpacklo_epi8(x,zero),_mm_unpacklo_epi8(y,zero)),
-                mix(_mm_unpackhi_epi8(x,zero),_mm_unpackhi_epi8(y,zero)));
-            _mm_storeu_si128((__m128i*)(dst.data()+i),v);
-        }
-    }
     void loop(HWND window,std::stop_token stop){
-        Image temp(1920*1080);
-        auto origin=Clock::now(),report=origin;
-        unsigned tick=0,count=0;
+        auto report=Clock::now();
+        uint64_t shown=0,count=0,changed=0,missed=0;
+        const bool measure=std::getenv("TT_TIMINGS")!=nullptr;
+        std::shared_ptr<const Image> previous;
         timeBeginPeriod(1);
-        Clock::time_point shown{};
         while(!stop.stop_requested()){
-            Pair current;
+            std::shared_ptr<const Image> current;
             {
                 std::unique_lock lock(guard);
-                ready.wait(lock,stop,[&]{return pair.smooth || pair.stamp!=shown;});
+                ready.wait(lock,stop,[&]{return serial!=shown;});
                 if(stop.stop_requested())break;
-                current=pair;
-                shown=current.stamp;
-            }
-            auto now=Clock::now();
-            auto pixels=current.after->data();
-            int t=std::clamp(int(std::chrono::duration<double>(now-current.stamp).count()*1600),0,64);
-            if(current.before && current.smooth && t<64){
-                tween(temp,*current.before,*current.after,t);
-                pixels=temp.data();
+                missed+=serial-shown-1;
+                shown=serial;
+                current=latest;
             }
             if(auto dc=GetDC(window)){
-                drawPal(window,dc,pixels,false);
+                drawPal(window,dc,current->data(),false);
                 GdiFlush();
                 ReleaseDC(window,dc);
                 ++count;
-            }
-            if(now-report>=std::chrono::seconds(2)){
-                if(std::getenv("TT_TIMINGS")){
-                    std::ofstream out("pal-present.log",std::ios::app);
-                    out<<GetTickCount64()<<" ms presentations/s "<<count/std::chrono::duration<double>(now-report).count()<<"\n";
+                if(measure){
+                    if(!previous || *previous!=*current)++changed;
+                    previous=current;
                 }
-                report=now;count=0;
             }
-            if(!current.smooth)continue;
-            auto deadline=origin+std::chrono::nanoseconds(++tick*1000000000ull/60);
-            if(Clock::now()>deadline+std::chrono::milliseconds(17)){origin=Clock::now();tick=0;}
-            else std::this_thread::sleep_until(deadline);
+            auto now=Clock::now();
+            if(measure && now-report>=std::chrono::seconds(2)){
+                const auto seconds=std::chrono::duration<double>(now-report).count();
+                palPresentedTenths.store(unsigned(10.0*count/seconds+0.5),std::memory_order_relaxed);
+                std::ofstream out("pal-present.log",std::ios::app);
+                out<<GetTickCount64()<<" ms presentations/s "<<count/seconds
+                   <<" changed_images/s "<<changed/seconds<<" superseded "<<missed<<"\n";
+                report=now;count=changed=missed=0;
+            }
         }
         timeEndPeriod(1);
     }
 public:
-    void submit(HWND window,Image& image,bool smooth,bool keepScanout){
+    void submit(HWND window,Image& image,bool keepScanout){
         std::shared_ptr<Image> next;
         for(auto& buffer:buffers){
             if(!buffer)buffer=std::make_shared<Image>();
@@ -92,7 +70,8 @@ public:
         }
         {
             std::lock_guard lock(guard);
-            pair={pair.after,std::move(next),Clock::now(),smooth};
+            latest=std::move(next);
+            ++serial;
         }
         ready.notify_one();
         if(!worker.joinable())worker=std::jthread([this,window](std::stop_token stop){loop(window,stop);});

@@ -1,14 +1,30 @@
 #pragma once
 #include "pal_card.hpp"
 
+// File RPCs only. MCSERV 0x848/0x898/0x974 still publishes the completion
+// packet for an empty read. 0xa54/0xa90 and 0xba8 skip MCMAN altogether.
+inline bool palCardNeedsMount(unsigned op,unsigned size,unsigned head){
+    if(op==5 || op==13)return size!=0;
+    if(op==6)return size!=0 || head!=0;
+    return true;
+}
+
 // MCSERV 0xf64 fetches a 64-byte EE record into IOP scratch at 0x1390
 // before invoking MCMAN export 16 with the full flags word on the stack.
 inline int palCardSetInfoRpc(PalCard& card,unsigned port,unsigned slot,
                              const std::string& path,unsigned flags,const unsigned char* info){
-    std::array<unsigned char,64> record;
-    memcpy(record.data(),info,record.size());
+    memcpy(card.rpcScratch.data(),info,64);
     if(port || slot)return -12;
-    return card.setInfo(path,record.data(),flags);
+    return card.setInfo(path,card.rpcScratch.data(),flags);
+}
+
+// 0xc94 calls MCMAN with the unmodified path, then 0xcec transfers
+// 0x400 bytes regardless of the return code.
+inline int palCardChangeDirRpc(PalCard& card,unsigned port,unsigned slot,
+                              const std::string& path,unsigned char* destination){
+    int rc=port || slot?-12:card.changeDirectory(path);
+    memcpy(destination,card.rpcScratch.data(),1024);
+    return rc;
 }
 
 // MCSERV 0xf10 -> MCMAN export 13. The path at +0x14 is normalized
@@ -17,6 +33,13 @@ inline int palCardDeleteRpc(PalCard& card,unsigned port,unsigned slot,
                             const std::string& path,unsigned flags){
     if(port || slot)return -12;
     return card.erase(path,flags);
+}
+
+// MCSERV 0xee4 passes port, slot and the unmodified path at +0x14.
+inline int palCardEntrySpaceRpc(const PalCard& card,unsigned port,unsigned slot,
+                                const std::string& path){
+    if(port || slot)return -12;
+    return card.entrySpace(path);
 }
 
 // MCSERV 0xb3c. A zero request never calls MCMAN. Count-only queries do
@@ -29,7 +52,7 @@ int palCardListRpc(PalCard& card,const std::string& path,unsigned mode,int count
     if(port || slot)return -12;
     mode&=0xffffu;
     if(count<0)return card.list(path,mode,-1,nullptr);
-    std::array<unsigned char,64> record{};
+    auto& record=card.rpcScratch;
     for(int i=0;i<count;++i){
         int rc=card.list(path,mode,1,record.data());
         if(rc<=0)return rc<0?rc:i;
@@ -63,7 +86,7 @@ int palCardReadDmaRpc(PalCard& card,int fd,unsigned address,unsigned size,
         first=unsigned(rc);
         if(first<head)return finish(rc);
     }
-    std::array<unsigned char,8192> scratch;
+    auto& scratch=card.rpcScratch;
     for(unsigned done=0;done<body;){
         unsigned chunk=std::min(body-done,8192u);
         int rc=card.transfer(fd,scratch.data(),chunk,false);
@@ -109,7 +132,8 @@ int palCardWriteDmaRpc(PalCard& card,int fd,unsigned char* prefix,unsigned head,
     for(unsigned done=0;done<size;){
         unsigned chunk=std::min(size-done,8192u);
         // 0xac8 fetches just this chunk, only after 0xa70 accepted the prefix.
-        int rc=card.transfer(fd,source(done,chunk),chunk,true);
+        memcpy(card.rpcScratch.data(),source(done,chunk),chunk);
+        int rc=card.transfer(fd,card.rpcScratch.data(),chunk,true);
         if(rc<0)return rc;
         if(unsigned(rc)!=chunk)return int(head+done)+rc;
         done+=chunk;
